@@ -202,26 +202,6 @@ app.get("/api/pdfpage", async (req, res) => {
   }
 });
 
-// TEMPORÁRIO (diagnóstico do 403 do MangaDash) — remover depois. URL fixa, sem parâmetros.
-app.get("/api/_diag", async (_req, res) => {
-  const out = {};
-  try {
-    const r = await http("https://ipinfo.io/json");
-    const j = await r.json();
-    out.servidor = { ip: j.ip, pais: j.country, regiao: j.region, cidade: j.city, rede: j.org };
-  } catch (e) { out.servidor = { erro: e.message }; }
-  try {
-    const r = await http("https://mangadash.net/search?q=overgeared");
-    const body = await r.text();
-    out.mangadash = {
-      status: r.status,
-      cabecalhos: Object.fromEntries(["server", "cf-ray", "cf-mitigated", "content-type", "location"].map((h) => [h, r.headers.get(h)])),
-      corpo: body.replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>/g, "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 500),
-    };
-  } catch (e) { out.mangadash = { erro: e.message }; }
-  res.json(out);
-});
-
 // `pdf` diz se o conversor de PDF carregou (sem ele, fontes em PDF como o MangaDash ficam de fora).
 app.get("/api/health", (_req, res) => res.json({ ok: true, pdf: pdfAvailable() }));
 
