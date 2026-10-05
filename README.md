@@ -25,24 +25,49 @@ npm start
 Variáveis opcionais:
 - `PORT` — porta do servidor (padrão `3000`)
 - `MD_USER_AGENT` — User-Agent enviado ao MangaDex (coloque um contato seu)
+- `TAIYO_SEARCH_KEY` — chave de busca pública do Taiyō (só se a padrão deixar de funcionar)
 
 ## Arquitetura
 
 ```
-público (browser) ──▶ backend Node/Express ──▶ api.mangadex.org
-                             └─ /api/image faz proxy das capas e páginas
+público (browser) ──▶ backend Node/Express ──┬─▶ MangaDex  (catálogo, metadados e capítulos)
+                             │                ├─▶ Taiyō     (capítulos extras)
+                             │                └─▶ MangaDash (capítulos extras, em PDF)
+                             ├─ /api/image    faz proxy das capas e páginas
+                             └─ /api/pdfpage  converte páginas de PDF em imagem
 ```
+
+### Fontes de capítulos
+O catálogo (busca, capas, sinopse) é do MangaDex. Os **capítulos** vêm da fonte que
+tiver **mais** deles para aquela obra (`sources/index.js`): ao abrir uma obra, o servidor
+pergunta a cada fonte, compara e mostra a maior. Empate: vence o MangaDex. Dá para trocar
+a fonte à mão na tela da obra. Se uma fonte falha ou não acha a obra, é ignorada.
+Cada fonte é um módulo em `sources/` (`count`/`find`, `chapters`, `pages`).
+
+> O Taiyō usa a API **interna** do site e o MangaDash é lido por **scraping** do HTML (nenhum
+> dos dois é oficial): podem mudar ou bloquear sem aviso — nesse caso a fonte é ignorada.
+
+Os capítulos do MangaDash são **PDFs**. O servidor converte cada página em JPEG sob demanda
+(`lib/pdf.js`, com `pdfjs-dist` + `@napi-rs/canvas`) e guarda em cache, então o leitor recebe
+só imagens, como nas outras fontes. `GET /api/health` mostra `"pdf": true` quando o conversor
+carregou; se vier `false`, o MangaDash fica desativado e o resto continua funcionando.
+
+### Cache e limites
+- Cache em memória (busca 10 min, obra/capítulos 15 min, páginas 10 min, imagens até 80 MB);
+  se uma fonte cai, serve o que já tinha.
+- Rate-limit por IP: 120 req/min na API e 1500/min nas imagens (HTTP 429 ao exceder).
 
 Endpoints do backend:
 | Rota | O que faz |
 |------|-----------|
-| `GET /api/search?q=` | Busca títulos com tradução pt-br (sem `q` = populares) |
-| `GET /api/manga/:id` | Detalhes + lista de capítulos em pt-br (deduplicados) |
+| `GET /api/search?q=&offset=` | Busca títulos com tradução pt-br (sem `q` = populares) |
+| `GET /api/manga/:id?source=` | Detalhes + capítulos (da fonte com mais; `source` força uma) |
 | `GET /api/chapter/:id` | Páginas do capítulo (URLs já via proxy) |
-| `GET /api/image?url=` | Proxy de imagem (só domínios do MangaDex) |
+| `GET /api/image?url=` | Proxy de imagem (só domínios das fontes conhecidas) |
+| `GET /api/pdfpage?url=&p=` | Página `p` de um PDF de capítulo, convertida em JPEG |
 
-Favoritos e progresso ficam em `localStorage` (por navegador). Para torná-los
-multi-dispositivo, bastaria trocar por um banco + autenticação no backend.
+Favoritos e progresso ficam em `localStorage` e, com login Google, sincronizam entre
+aparelhos (veja `SYNC.md`).
 
 ## Modos de leitura
 - **Mangá** (origem japonesa): página a página, **direita → esquerda**.

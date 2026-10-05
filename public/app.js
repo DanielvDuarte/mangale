@@ -99,12 +99,34 @@ async function loadMore() {
 }
 window.loadMore = loadMore;
 
-async function openDetail(id) {
-  go({ view: "detail", loading: true, error: null, manga: null, chOrder: null });
+// Fonte escolhida à mão por obra (senão o servidor usa a que tiver mais capítulos).
+const SKEY = "mangale_source_v1";
+const forcedSource = (id) => read(SKEY)[id] || null;
+
+async function openDetail(id, source, keepOrder) {
+  const force = source === undefined ? forcedSource(id) : source; // "" = voltar ao automático
+  go({ view: "detail", loading: true, error: null, manga: null, chOrder: keepOrder ? state.chOrder : null });
   try {
-    const manga = await api(`/api/manga/${id}`);
+    const manga = await api(`/api/manga/${id}${force ? `?source=${encodeURIComponent(force)}` : ""}`);
     go({ manga, loading: false });
   } catch (e) { go({ loading: false, error: e.message }); }
+}
+window.setSource = (src) => {
+  const id = state.manga.id, all = read(SKEY);
+  if (src) all[id] = src; else delete all[id];
+  write(SKEY, all);
+  openDetail(id, src, true);
+};
+
+// Onde o usuário parou nesta lista de capítulos. A lista muda conforme a fonte, então
+// procura pelo NÚMERO do capítulo (e não pela posição). Sem o mesmo número, usa o mais próximo.
+function resumePoint(m, pr) {
+  const exact = m.chapters.findIndex((c) => c.number === pr.chNumber);
+  if (exact >= 0) return { idx: exact, page: pr.page };
+  const n = Number(pr.chNumber);
+  let best = -1;
+  if (!isNaN(n)) m.chapters.forEach((c, i) => { const x = Number(c.number); if (!isNaN(x) && x <= n) best = i; });
+  return { idx: Math.max(0, best >= 0 ? best : Math.min(pr.chIdx, m.chapters.length - 1)), page: 1 };
 }
 
 async function openReader(chIdx, page) {
@@ -242,13 +264,14 @@ window.switchTab = (t) => {
 function renderDetail() {
   if (state.loading) return `<div class="wrap"><button class="back" onclick="go({view:'library'})">‹ Voltar</button><div class="loading">Carregando…</div></div>`;
   if (state.error) return `<div class="wrap"><button class="back" onclick="go({view:'library'})">‹ Voltar</button><div class="err">${esc(state.error)}</div></div>`;
-  const m = state.manga; const pr = prog(m.id);
+  const m = state.manga; const pr = m.chapters.length ? prog(m.id) : null;
+  const at = pr ? resumePoint(m, pr) : null; // { idx, page } na lista atual
 
   // ordem da lista: 1→último, último→1, ou a partir de onde parou
   const order = state.chOrder || (pr ? "resume" : "asc");
   let idxs = m.chapters.map((_, i) => i);
   if (order === "desc") idxs.reverse();
-  else if (order === "resume" && pr) idxs = idxs.slice(Math.min(pr.chIdx, idxs.length - 1));
+  else if (order === "resume" && pr) idxs = idxs.slice(at.idx);
   const skipped = m.chapters.length - idxs.length;
   const orders = [["asc", "1 → último"], ["desc", "Último → 1"], ...(pr ? [["resume", "Onde parei"]] : [])];
   const orderBar = m.chapters.length > 1
@@ -258,15 +281,25 @@ function renderDetail() {
 
   const chapters = m.chapters.length ? skippedBtn + idxs.map((i) => {
     const c = m.chapters[i];
-    const current = pr && pr.chIdx === i;
-    return `<button class="ch-item ${pr && pr.chIdx > i ? "read" : ""}" onclick="openReader(${i},${current ? pr.page : 1})">
+    const current = at && at.idx === i;
+    const info = [c.pages ? `${c.pages} págs` : "", c.group ? esc(c.group) : "", current && at.page > 1 ? `parou na pág. ${at.page}` : ""].filter(Boolean).join(" · ");
+    return `<button class="ch-item ${at && at.idx > i ? "read" : ""}" onclick="openReader(${i},${current ? at.page : 1})">
       <div class="ch-num">${c.number === "—" ? "Único" : "Cap " + c.number}</div>
       <div class="ch-main"><div class="t">${esc(c.title) || "Capítulo " + c.number}</div>
-        <div class="s">${c.pages} págs${c.group ? " · " + esc(c.group) : ""}${current ? ` · parou na pág. ${pr.page}` : ""}</div></div>
+        <div class="s">${info || "&nbsp;"}</div></div>
       <div class="ch-go">›</div></button>`;
-  }).join("") : `<div class="empty">Nenhum capítulo em pt-br disponível para este título.</div>`;
+  }).join("") : `<div class="empty">${forcedSource(m.id) ? "Esta fonte não tem capítulos desta obra. Toque em “Automático” para voltar." : "Nenhum capítulo em pt-br encontrado em nenhuma das fontes."}</div>`;
 
-  const ctaCh = pr ? pr.chIdx : 0, ctaPage = pr ? pr.page : 1;
+  // fonte dos capítulos (a com mais capítulos, ou a escolhida à mão)
+  const forced = forcedSource(m.id);
+  const srcBar = m.source ? `<div class="srcbar">
+      <span>Fonte: <b>${esc(m.source.name)}</b>${forced ? " (escolhida)" : m.sources.length > 1 ? " (a com mais capítulos)" : ""}</span>
+      ${m.sources.length > 1 ? `<div class="tabs" style="margin:6px 0 0">${m.sources.map((s) =>
+        `<button class="tab ${s.id === m.source.id ? "active" : ""}" onclick="setSource('${s.id}')">${esc(s.name)} · ${s.count}</button>`).join("")}${forced
+        ? `<button class="tab" onclick="setSource('')">Automático</button>` : ""}</div>` : ""}
+    </div>` : "";
+
+  const ctaCh = at ? at.idx : 0, ctaPage = at ? at.page : 1;
   const bg = m.cover ? `background-image:url('${m.cover}')` : "";
 
   return `<div>
@@ -290,10 +323,11 @@ function renderDetail() {
     <div class="wrap" style="padding-top:8px">
       ${m.description ? `<p class="synopsis">${esc(m.description)}</p>` : ""}
       <div class="cta">
-        ${m.chapters.length ? `<button class="btn-primary" onclick="openReader(${ctaCh},${ctaPage})">${pr ? "Continuar · Cap " + pr.chNumber : "Começar a ler"}</button>` : ""}
+        ${m.chapters.length ? `<button class="btn-primary" onclick="openReader(${ctaCh},${ctaPage})">${pr ? "Continuar · Cap " + m.chapters[ctaCh].number : "Começar a ler"}</button>` : ""}
         <button class="btn-ghost ${isFav(m.id) ? "" : ""}" onclick="favCard('${m.id}')" title="favoritar">${isFav(m.id) ? "♥" : "♡"}</button>
       </div>
       <div class="sec-title">Capítulos · ${m.chapters.length}</div>
+      ${srcBar}
       ${orderBar}
       <div class="ch-list">${chapters}</div>
     </div>

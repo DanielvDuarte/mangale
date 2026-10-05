@@ -1,47 +1,47 @@
 // MangáLê — backend
-// Proxy enxuto para a API pública do MangaDex (api.mangadex.org), filtrando pt-br.
+// Catálogo e metadados vêm do MangaDex (api.mangadex.org), filtrando pt-br. Os capítulos vêm da
+// fonte que tiver MAIS capítulos (MangaDex, Taiyō…) — veja sources/index.js.
 // Resolve CORS e referer das imagens ao fazer proxy delas pelo próprio servidor.
 //
 // Node 18+ (usa fetch nativo). Sem chave de API.
 
 import express from "express";
+import rateLimit from "express-rate-limit";
 import path from "path";
 import { fileURLToPath } from "url";
+import { ttlCache, byteLru } from "./lib/cache.js";
+import { http, RATINGS } from "./lib/config.js";
+import { renderPdfPage, pdfAvailable } from "./lib/pdf.js";
+import { md, qs } from "./sources/mangadex.js";
+import { pickChapters, sourceForChapter } from "./sources/index.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-
 const PORT = process.env.PORT || 3000;
-const MD = "https://api.mangadex.org";
-// O MangaDex pede um User-Agent descritivo. Troque pelo seu contato/projeto se quiser.
-const UA = process.env.MD_USER_AGENT || "MangaLe/1.0 (leitor pessoal; contato: suportelincego@gmail.com)";
-
-// Classificações incluídas nas buscas/feeds. Remova "erotica" se quiser algo mais restrito.
-const RATINGS = ["safe", "suggestive", "erotica"];
 
 const app = express();
+app.set("trust proxy", 1); // atrás do proxy do Render/HF: o IP real do visitante vem no X-Forwarded-For
 app.use(express.static(path.join(__dirname, "public")));
 
+/* ------------------------- limites e cache ------------------------- */
+
+const tooMany = { error: "Muitas requisições. Aguarde um instante e tente de novo." };
+const limiter = (limit) => rateLimit({ windowMs: 60_000, limit, standardHeaders: true, legacyHeaders: false, message: tooMany });
+
+// API (busca/detalhe/capítulo): generoso para uso normal, barra abuso.
+const apiLimiter = limiter(120);
+const FREE_PATHS = new Set(["/image", "/pdfpage", "/health"]); // têm limite próprio (ou nenhum)
+app.use("/api", (req, res, next) => (FREE_PATHS.has(req.path) ? next() : apiLimiter(req, res, next)));
+// Imagens: um capítulo longo carrega dezenas de páginas de uma vez, então o limite é bem maior.
+app.use(["/api/image", "/api/pdfpage"], limiter(1500));
+
+const searchCache = ttlCache({ ttlMs: 10 * 60_000 });
+const detailCache = ttlCache({ ttlMs: 15 * 60_000 });
+const pagesCache = ttlCache({ ttlMs: 10 * 60_000 }); // as URLs do MangaDex "at-home" expiram; não passar disso
+const imageCache = byteLru(80 * 1024 * 1024);
+
+const ID_RE = /^[0-9a-f-]{36}$/i;
+
 /* ------------------------- helpers ------------------------- */
-
-// Monta querystring suportando arrays no padrão do MangaDex: campo[]=a&campo[]=b
-function qs(params) {
-  const p = new URLSearchParams();
-  for (const [k, v] of Object.entries(params)) {
-    if (v === undefined || v === null) continue;
-    if (Array.isArray(v)) v.forEach((item) => p.append(`${k}[]`, item));
-    else p.append(k, v);
-  }
-  return p.toString();
-}
-
-async function md(pathAndQuery) {
-  const r = await fetch(`${MD}${pathAndQuery}`, { headers: { "User-Agent": UA } });
-  if (!r.ok) {
-    const body = await r.text().catch(() => "");
-    throw new Error(`MangaDex ${r.status}: ${body.slice(0, 200)}`);
-  }
-  return r.json();
-}
 
 const TYPE_BY_LANG = { ja: "Mangá", ko: "Manhwa", zh: "Manhua", "zh-hk": "Manhua" };
 function readingMode(lang) {
@@ -82,71 +82,61 @@ function normalizeManga(item) {
   };
 }
 
+// Todos os títulos conhecidos da obra, os mais úteis para achar em outra fonte primeiro
+// (inglês, romanizado, português). Usado para casar a mesma obra entre fontes.
+function allTitles(item) {
+  const a = item.attributes || {};
+  const alt = a.altTitles || [];
+  const pick = (...langs) => alt.flatMap((t) => langs.map((l) => t[l]).filter(Boolean));
+  const list = [
+    a.title?.en, ...pick("en"), ...pick("ja-ro", "ko-ro", "zh-ro"), ...pick("pt-br", "pt"),
+    ...Object.values(a.title || {}), ...alt.flatMap((t) => Object.values(t)),
+  ];
+  return [...new Set(list.filter(Boolean))].slice(0, 40);
+}
+
 /* ------------------------- rotas ------------------------- */
 
 // Busca. Sem "q" => populares em pt-br.
 app.get("/api/search", async (req, res) => {
   try {
-    const q = (req.query.q || "").trim();
-    const offset = Math.max(0, parseInt(req.query.offset, 10) || 0);
-    const query = qs({
-      title: q || undefined,
-      limit: 24,
-      offset,
-      availableTranslatedLanguage: ["pt-br"],
-      includes: ["cover_art"],
-      contentRating: RATINGS,
-      ...(q ? { "order[relevance]": "desc" } : { "order[followedCount]": "desc" }),
+    const q = (req.query.q || "").toString().trim().slice(0, 200);
+    const offset = Math.min(10_000, Math.max(0, parseInt(req.query.offset, 10) || 0));
+    const out = await searchCache.get(`${q.toLowerCase()}|${offset}`, async () => {
+      const query = qs({
+        title: q || undefined,
+        limit: 24,
+        offset,
+        availableTranslatedLanguage: ["pt-br"],
+        includes: ["cover_art"],
+        contentRating: RATINGS,
+        ...(q ? { "order[relevance]": "desc" } : { "order[followedCount]": "desc" }),
+      });
+      const j = await md(`/manga?${query}`);
+      return { results: (j.data || []).map(normalizeManga), total: j.total || 0 };
     });
-    const j = await md(`/manga?${query}`);
-    res.json({ results: (j.data || []).map(normalizeManga), total: j.total || 0 });
+    res.json(out);
   } catch (e) {
     res.status(502).json({ error: e.message });
   }
 });
 
-// Detalhes + capítulos em pt-br (deduplicados por número).
+// Detalhes + capítulos em pt-br (da fonte com mais capítulos; ?source=<id> força uma).
 app.get("/api/manga/:id", async (req, res) => {
   try {
     const id = req.params.id;
-    const detail = await md(`/manga/${id}?${qs({ includes: ["cover_art", "author", "artist"] })}`);
-    const manga = normalizeManga(detail.data);
+    if (!ID_RE.test(id)) return res.status(400).json({ error: "id inválido" });
+    const force = (req.query.source || "").toString() || undefined;
 
+    const detail = await detailCache.get(id, () => md(`/manga/${id}?${qs({ includes: ["cover_art", "author", "artist"] })}`));
+    const manga = normalizeManga(detail.data);
     const author = (detail.data.relationships || []).find((r) => r.type === "author");
     manga.author = author?.attributes?.name || null;
 
-    // feed de capítulos (paginado)
-    const seen = new Map();
-    let offset = 0;
-    const limit = 100;
-    for (let guard = 0; guard < 25; guard++) {
-      const feed = await md(
-        `/manga/${id}/feed?${qs({
-          translatedLanguage: ["pt-br"],
-          "order[chapter]": "asc",
-          limit,
-          offset,
-          contentRating: RATINGS,
-          includes: ["scanlation_group"],
-        })}`
-      );
-      for (const ch of feed.data || []) {
-        const at = ch.attributes || {};
-        const num = at.chapter ?? "—";
-        if (seen.has(num)) continue; // mantém a 1ª tradução encontrada
-        if ((at.pages || 0) < 1 && at.externalUrl) continue; // pula capítulo externo (sem páginas)
-        seen.set(num, {
-          id: ch.id,
-          number: num,
-          title: at.title || "",
-          pages: at.pages || 0,
-          group: (ch.relationships || []).find((r) => r.type === "scanlation_group")?.attributes?.name || "",
-        });
-      }
-      offset += limit;
-      if (offset >= (feed.total || 0)) break;
-    }
-    manga.chapters = [...seen.values()];
+    const { chapters, source, sources } = await pickChapters({ mangaId: id, titles: allTitles(detail.data), force });
+    manga.chapters = chapters;
+    manga.source = source;
+    manga.sources = sources;
     res.json(manga);
   } catch (e) {
     res.status(502).json({ error: e.message });
@@ -156,35 +146,63 @@ app.get("/api/manga/:id", async (req, res) => {
 // Páginas de um capítulo (URLs já apontando para o proxy de imagem).
 app.get("/api/chapter/:id", async (req, res) => {
   try {
-    const j = await md(`/at-home/server/${req.params.id}`);
-    const { baseUrl, chapter } = j;
-    const files = chapter.data || [];
-    const pages = files.map(
-      (f) => `/api/image?url=${encodeURIComponent(`${baseUrl}/data/${chapter.hash}/${f}`)}`
-    );
+    const id = req.params.id;
+    if (!/^[\w:.-]{1,200}$/.test(id)) return res.status(400).json({ error: "id inválido" });
+    const { source, ref } = sourceForChapter(id);
+    const pages = await pagesCache.get(id, () => source.pages(ref));
     res.json({ pages });
   } catch (e) {
     res.status(502).json({ error: e.message });
   }
 });
 
-// Proxy de imagem (capas e páginas). Só domínios do MangaDex.
+// Proxy de imagem (capas e páginas). Só domínios das fontes conhecidas.
+const IMAGE_HOSTS = [
+  /^https:\/\/[a-z0-9.-]+\.mangadex\.(org|network)\//i,
+  /^https:\/\/cdn\.taiyo\.moe\//i,
+];
 app.get("/api/image", async (req, res) => {
-  const url = req.query.url;
-  if (!url || !/^https:\/\/[a-z0-9.-]+\.mangadex\.(org|network)\//i.test(url)) {
-    return res.status(400).send("url inválida");
-  }
+  const url = (req.query.url || "").toString();
+  if (!url || !IMAGE_HOSTS.some((re) => re.test(url))) return res.status(400).send("url inválida");
   try {
-    const r = await fetch(url, { headers: { "User-Agent": UA } });
-    if (!r.ok) return res.status(r.status).end();
-    res.set("Content-Type", r.headers.get("content-type") || "image/jpeg");
+    let img = imageCache.get(url);
+    if (!img) {
+      const r = await http(url);
+      if (!r.ok) return res.status(r.status).end();
+      img = { type: r.headers.get("content-type") || "image/jpeg", buf: Buffer.from(await r.arrayBuffer()) };
+      imageCache.set(url, img);
+    }
+    res.set("Content-Type", img.type);
     res.set("Cache-Control", "public, max-age=86400");
-    res.send(Buffer.from(await r.arrayBuffer()));
+    res.send(img.buf);
   } catch (e) {
     res.status(502).send("erro no proxy de imagem");
   }
 });
 
-app.get("/api/health", (_req, res) => res.json({ ok: true }));
+// Página de um capítulo em PDF, convertida em JPEG (fontes que entregam PDF). Só PDFs conhecidos.
+const PDF_HOSTS = [/^https:\/\/leitor\.mangadash\.net\/storage\/.+\.pdf$/i];
+app.get("/api/pdfpage", async (req, res) => {
+  const url = (req.query.url || "").toString();
+  const p = parseInt(req.query.p, 10);
+  if (!PDF_HOSTS.some((re) => re.test(url)) || !(p >= 1 && p <= 2000)) return res.status(400).send("parâmetros inválidos");
+  try {
+    const key = `pdf:${url}#${p}`;
+    let img = imageCache.get(key);
+    if (!img) {
+      img = { type: "image/jpeg", buf: await renderPdfPage(url, p) };
+      imageCache.set(key, img);
+    }
+    res.set("Content-Type", img.type);
+    res.set("Cache-Control", "public, max-age=86400");
+    res.send(img.buf);
+  } catch (e) {
+    console.warn("[pdfpage]", e.message);
+    res.status(502).send("erro ao converter a página do PDF");
+  }
+});
+
+// `pdf` diz se o conversor de PDF carregou (sem ele, fontes em PDF como o MangaDash ficam de fora).
+app.get("/api/health", (_req, res) => res.json({ ok: true, pdf: pdfAvailable() }));
 
 app.listen(PORT, () => console.log(`MangáLê rodando em http://localhost:${PORT}`));

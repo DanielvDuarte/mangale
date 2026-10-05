@@ -1,0 +1,86 @@
+// Fonte: MangaDash (mangadash.net) — comunidade brasileira.
+// ATENÇÃO: não tem API; lemos o HTML do site (scraping). Se o layout mudar, esta fonte para de
+// achar obras/capítulos e é ignorada (o app segue com as outras). Os capítulos são PDFs, que o
+// servidor converte em imagens página a página (lib/pdf.js).
+//
+//  - busca:     GET /search?q=...   (cards com link /manga/<id>-<slug> e título)
+//  - capítulos: links /capitulo/<id>-<slug>/<n> na página da obra
+//  - páginas:   a página do capítulo traz `"pdfUrl": "https://leitor.mangadash.net/storage/..."`
+
+import { http, normTitle } from "../lib/config.js";
+import { ttlCache } from "../lib/cache.js";
+import { pdfAvailable, pdfPageCount } from "../lib/pdf.js";
+
+const BASE = "https://mangadash.net";
+
+const decode = (s) => s
+  .replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">")
+  .replace(/&quot;/g, '"').replace(/&#0*39;/g, "'").replace(/&#x27;/g, "'");
+
+async function getHtml(path) {
+  const r = await http(`${BASE}${path}`);
+  if (!r.ok) throw new Error(`MangaDash ${r.status}`);
+  return r.text();
+}
+
+// A página da obra é grande (~500 KB) e serve tanto para contar quanto para listar: baixa 1 vez.
+const mangaPages = ttlCache({ ttlMs: 5 * 60_000, max: 50 });
+const mangaHtml = (slug) => mangaPages.get(slug, () => getHtml(`/manga/${slug}`));
+
+function parseChapters(html, slug) {
+  const re = new RegExp(`/capitulo/${slug.replace(/[-/\\^$*+?.()|[\]{}]/g, "\\$&")}/(\\d+(?:\\.\\d+)?)`, "g");
+  const nums = new Set();
+  for (const m of html.matchAll(re)) nums.add(m[1]);
+  return [...nums].sort((a, b) => Number(a) - Number(b));
+}
+
+// Resultados da busca: [{ slug, title }]
+function parseSearch(html) {
+  const out = [];
+  for (const block of html.split('class="card-poster"').slice(1)) {
+    const slug = block.match(/href="\/manga\/(\d+-[a-z0-9-]+)"/i)?.[1];
+    const title = block.match(/class="card-title"[^>]*>\s*([^<]+?)\s*</)?.[1];
+    if (slug && title) out.push({ slug, title: decode(title) });
+  }
+  return out;
+}
+
+export const mangadash = {
+  id: "mangadash",
+  name: "MangaDash",
+
+  async find(titles) {
+    if (!pdfAvailable()) return null; // sem conversor de PDF não dá para ler os capítulos
+    const wanted = new Set(titles.map(normTitle).filter((t) => t.length >= 3));
+
+    for (const q of titles.slice(0, 3)) {
+      const hits = parseSearch(await getHtml(`/search?q=${encodeURIComponent(q)}`));
+      const hit = hits.find((h) => wanted.has(normTitle(h.title)));
+      if (hit) {
+        const count = parseChapters(await mangaHtml(hit.slug), hit.slug).length;
+        return { ref: hit.slug, count };
+      }
+    }
+    return null;
+  },
+
+  async chapters(slug) {
+    return parseChapters(await mangaHtml(slug), slug).map((n) => ({
+      id: `mangadash:${slug}:${n}`,
+      number: n,
+      title: "",
+      pages: 0, // a quantidade real só se sabe ao abrir o PDF
+      group: "",
+    }));
+  },
+
+  // id do capítulo = "mangadash:<slug>:<n>". Devolve URLs de imagem geradas do PDF.
+  async pages(ref) {
+    const [slug, n] = ref.split(":");
+    const html = await getHtml(`/capitulo/${slug}/${n}`);
+    const pdfUrl = html.match(/"pdfUrl":\s*"(https:\/\/leitor\.mangadash\.net\/storage\/[^"]+\.pdf)"/)?.[1];
+    if (!pdfUrl) throw new Error("MangaDash: PDF do capítulo não encontrado");
+    const total = await pdfPageCount(pdfUrl);
+    return Array.from({ length: total }, (_, i) => `/api/pdfpage?url=${encodeURIComponent(pdfUrl)}&p=${i + 1}`);
+  },
+};

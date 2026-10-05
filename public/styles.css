@@ -85,6 +85,8 @@ a{color:var(--accent)}
   font-size:15px;padding:14px;border-radius:14px}
 .btn-ghost{background:var(--elevated);border:1px solid var(--line);padding:0 18px;border-radius:14px;font-size:20px}
 .sec-title{font-size:13px;text-transform:uppercase;letter-spacing:.6px;color:var(--muted);font-weight:800;margin:22px 0 10px}
+.srcbar{font-size:13px;color:var(--muted);margin:0 0 12px}
+.srcbar b{color:var(--text)}
 .ch-list{display:flex;flex-direction:column;gap:2px}
 .ch-item{display:flex;align-items:center;gap:12px;padding:13px 14px;border-radius:12px;background:var(--surface);
   border:1px solid var(--line);text-align:left;width:100%}
