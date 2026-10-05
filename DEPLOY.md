@@ -24,7 +24,10 @@ A porta é automática: a Render injeta `PORT` e o `server.js` já lê de
 
 ---
 
-## Opção 2 — Hugging Face Spaces (o único genuinamente sem cartão)
+## Opção 2 — Hugging Face Spaces (⚠️ hoje exige plano pago)
+
+> Em 2026 o Hugging Face passou a cobrar (plano PRO) pelos Spaces do tipo **Docker**; só o tipo
+> **Static** é grátis, e ele não roda o servidor Node deste projeto. Use só se tiver o PRO.
 
 1. [huggingface.co/new-space](https://huggingface.co/new-space) → **SDK: Docker**
    (template em branco).
