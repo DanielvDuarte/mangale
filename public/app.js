@@ -9,9 +9,12 @@ let state = {
   tab: "buscar",           // buscar | favoritos
   query: "",
   results: [],
+  total: 0,                // total de resultados no MangaDex (p/ "carregar mais")
+  loadingMore: false,
   loading: false,
   error: null,
   manga: null,             // detalhe carregado
+  chOrder: null,           // ordem da lista de capítulos: asc | desc | resume (null = automático)
   chIdx: 0,
   page: 1,
   pages: [],               // páginas do capítulo atual
@@ -20,21 +23,51 @@ let state = {
 };
 
 /* -------- persistência (localStorage) -------- */
-const FKEY = "mangale_favs_v1", PKEY = "mangale_progress_v1";
+const FKEY = "mangale_favs_v1", PKEY = "mangale_progress_v1", MKEY = "mangale_mode_v1";
 const read = (k) => { try { return JSON.parse(localStorage.getItem(k)) || {} } catch { return {} } };
 const write = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)) } catch {} };
 let favs = read(FKEY), progress = read(PKEY);
 
-function isFav(id) { return !!favs[id] }
+// Cada item tem `ts` (última alteração). Remover = lápide { deleted:true, ts }, pra a remoção
+// também se propagar entre aparelhos na sincronização (vale o ts mais recente).
+const live = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => !v.deleted));
+const prog = (id) => (progress[id] && !progress[id].deleted ? progress[id] : null);
+const changed = () => window.MangaSync?.push();   // avisa a sincronização (se ativa)
+
+function isFav(id) { return !!favs[id] && !favs[id].deleted }
 function toggleFav(m) {
-  if (favs[m.id]) delete favs[m.id];
-  else favs[m.id] = { id: m.id, titlePt: m.titlePt, titleOriginal: m.titleOriginal, cover: m.cover, type: m.type };
-  write(FKEY, favs);
+  if (isFav(m.id)) favs[m.id] = { deleted: true, ts: Date.now() };
+  else favs[m.id] = { id: m.id, titlePt: m.titlePt, titleOriginal: m.titleOriginal, cover: m.cover, type: m.type, ts: Date.now() };
+  write(FKEY, favs); changed();
 }
 function setProgress(id, chIdx, chNumber, page) {
-  progress[id] = { chIdx, chNumber, page, ts: Date.now() };
-  write(PKEY, progress);
+  const m = state.manga;
+  // guarda título/capa junto, pra montar "Continuar lendo" na página principal
+  const meta = m && m.id === id ? { titlePt: m.titlePt, titleOriginal: m.titleOriginal, cover: m.cover, type: m.type } : {};
+  progress[id] = { ...(prog(id) || {}), ...meta, chIdx, chNumber, page, ts: Date.now() };
+  write(PKEY, progress); changed();
 }
+function removeProgress(id) { progress[id] = { deleted: true, ts: Date.now() }; write(PKEY, progress); changed(); render(); }
+window.removeProgress = removeProgress;
+
+/* ponte com a sincronização (sync.js): mescla dados remotos por item, vence o `ts` mais recente */
+function mergeMaps(a, b) {
+  const out = { ...a };
+  for (const [k, v] of Object.entries(b || {})) if (!out[k] || (v.ts || 0) > (out[k].ts || 0)) out[k] = v;
+  return out;
+}
+window.MangaData = {
+  get: () => ({ favs, progress }),
+  mergeMaps,
+  // aplica dados remotos ao estado local; devolve true se algo mudou
+  applyRemote(remote) {
+    const nf = mergeMaps(favs, remote.favs), np = mergeMaps(progress, remote.progress);
+    const diff = JSON.stringify(nf) !== JSON.stringify(favs) || JSON.stringify(np) !== JSON.stringify(progress);
+    if (diff) { favs = nf; progress = np; write(FKEY, favs); write(PKEY, progress); }
+    return diff;
+  },
+  rerender: () => { if (state.view !== "reader") render(); }, // não mexe no leitor aberto
+};
 
 /* -------- API -------- */
 async function api(path) {
@@ -48,15 +81,26 @@ async function api(path) {
 function go(patch) { Object.assign(state, patch); render(); }
 
 async function doSearch() {
-  go({ loading: true, error: null, results: [] });
+  go({ loading: true, error: null, results: [], total: 0 });
   try {
-    const { results } = await api(`/api/search?q=${encodeURIComponent(state.query)}`);
-    go({ results, loading: false });
+    const { results, total } = await api(`/api/search?q=${encodeURIComponent(state.query)}`);
+    go({ results, total, loading: false });
   } catch (e) { go({ loading: false, error: e.message }); }
 }
 
+async function loadMore() {
+  if (state.loadingMore) return;
+  state.loadingMore = true; render();
+  try {
+    const { results, total } = await api(`/api/search?q=${encodeURIComponent(state.query)}&offset=${state.results.length}`);
+    const seen = new Set(state.results.map((m) => m.id));
+    go({ results: [...state.results, ...results.filter((m) => !seen.has(m.id))], total, loadingMore: false });
+  } catch (e) { go({ loadingMore: false, error: e.message }); }
+}
+window.loadMore = loadMore;
+
 async function openDetail(id) {
-  go({ view: "detail", loading: true, error: null, manga: null });
+  go({ view: "detail", loading: true, error: null, manga: null, chOrder: null });
   try {
     const manga = await api(`/api/manga/${id}`);
     go({ manga, loading: false });
@@ -65,7 +109,9 @@ async function openDetail(id) {
 
 async function openReader(chIdx, page) {
   const m = state.manga;
-  go({ view: "reader", chIdx, page: page || 1, pages: [], loading: true, error: null, mode: m.mode, uiHidden: false });
+  // padrão: rolagem contínua (estilo papiro); a escolha do usuário fica salva
+  const mode = (read(MKEY).mode) || "vertical";
+  go({ view: "reader", chIdx, page: page || 1, pages: [], loading: true, error: null, mode, uiHidden: false });
   try {
     const ch = m.chapters[chIdx];
     const { pages } = await api(`/api/chapter/${ch.id}`);
@@ -75,11 +121,37 @@ async function openReader(chIdx, page) {
   } catch (e) { go({ loading: false, error: e.message }); }
 }
 
+/* -------- PWA: instalar na área de trabalho / tela inicial -------- */
+let installEvt = null;
+const isStandalone = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone;
+const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent);
+
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
+const rerenderIfIdle = () => window.MangaData.rerender();
+window.addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); installEvt = e; rerenderIfIdle(); });
+window.addEventListener("appinstalled", () => { installEvt = null; rerenderIfIdle(); });
+
+function installBtnHTML() {
+  if (isStandalone()) return "";
+  if (installEvt || isIOS) return `<button class="install-btn" onclick="installApp()">⬇ Instalar</button>`;
+  return "";
+}
+window.installApp = async () => {
+  if (installEvt) {
+    installEvt.prompt();
+    await installEvt.userChoice.catch(() => {});
+    installEvt = null; rerenderIfIdle();
+  } else if (isIOS) {
+    alert("No iPhone/iPad: toque em Compartilhar (□↑) e depois em “Adicionar à Tela de Início”.");
+  }
+};
+
 /* -------- render raiz -------- */
 function render() {
   if (state.view === "reader") return renderReader();
   let html = `<div class="topbar">
-    <div class="logo"><span class="dot">本</span>MangáLê</div><div class="spacer"></div>
+    <div class="logo"><img class="logo-img" src="/icons/favicon-48.png" alt="">MangáLê</div><div class="spacer"></div>
+    ${window.MangaSync?.btnHTML() || ""}${installBtnHTML()}
   </div>`;
   html += state.view === "detail" ? renderDetail() : renderLibrary();
   app.innerHTML = html;
@@ -104,23 +176,50 @@ function cardHTML(m) {
   </div>`;
 }
 window.favCard = (id) => {
-  const m = state.results.find((x) => x.id === id) || favs[id] || (state.manga?.id === id ? state.manga : null);
+  const m = state.results.find((x) => x.id === id) || live(favs)[id] || (state.manga?.id === id ? state.manga : null);
   if (m) { toggleFav(m); render(); }
 };
 
+/* -------- continuar lendo (obras já abertas) -------- */
+function recentHTML() {
+  const list = Object.entries(live(progress))
+    .filter(([, p]) => p.titlePt)
+    .sort((a, b) => b[1].ts - a[1].ts)
+    .slice(0, 20);
+  if (!list.length) return "";
+  const items = list.map(([id, p]) => {
+    const badge = (p.type || "hq").toLowerCase();
+    return `<div class="card">
+      <button class="cover" onclick="openDetail('${id}')">
+        ${p.cover ? `<img src="${p.cover}" loading="lazy" alt="">` : ""}<span class="badge ${badge}">${p.type || "HQ"}</span>
+      </button>
+      <button class="fav" onclick="removeProgress('${id}')" aria-label="remover do histórico" title="Remover do histórico">✕</button>
+      <button class="meta" style="text-align:left" onclick="openDetail('${id}')">
+        <div class="pt">${esc(p.titlePt)}</div><div class="og">Cap ${esc(String(p.chNumber))} · pág. ${p.page}</div>
+      </button>
+    </div>`;
+  }).join("");
+  return `<section class="recent"><div class="sec-title" style="margin-top:0">Continuar lendo</div><div class="rail">${items}</div></section>`;
+}
+
 /* -------- biblioteca -------- */
 function renderLibrary() {
-  const tabs = [["buscar", "Buscar"], ["favoritos", `Favoritos${Object.keys(favs).length ? ` (${Object.keys(favs).length})` : ""}`]];
+  const favList = Object.values(live(favs));
+  const tabs = [["buscar", "Buscar"], ["favoritos", `Favoritos${favList.length ? ` (${favList.length})` : ""}`]];
   let body = "";
 
   if (state.tab === "favoritos") {
-    const list = Object.values(favs);
+    const list = favList;
     body = `<div class="grid">${list.length ? list.map(cardHTML).join("") : `<div class="empty">Nenhum favorito ainda ♡<br>Toque no coração em qualquer obra.</div>`}</div>`;
   } else {
     if (state.error) body += `<div class="err">${esc(state.error)}</div>`;
     if (state.loading) body += `<div class="grid"><div class="loading">Buscando…</div></div>`;
     else if (!state.results.length) body += `<div class="grid"><div class="empty">${state.query ? "Nada encontrado 🔍" : "Busque por um título ou toque em Buscar para ver populares em pt-br."}</div></div>`;
-    else body += `<div class="grid">${state.results.map(cardHTML).join("")}</div>`;
+    else {
+      const more = state.results.length < state.total
+        ? `<button class="more-btn" onclick="loadMore()" ${state.loadingMore ? "disabled" : ""}>${state.loadingMore ? "Carregando…" : "Carregar mais"}</button>` : "";
+      body += `<div class="grid">${state.results.map(cardHTML).join("")}${more}</div>`;
+    }
   }
 
   return `<div class="wrap">
@@ -128,6 +227,7 @@ function renderLibrary() {
       <input id="q" placeholder="Buscar mangá ou manhwa em português…" onkeydown="if(event.key==='Enter')submitSearch(this.value)">
     </div>` : ""}
     <div class="tabs">${tabs.map(([k, l]) => `<button class="tab ${state.tab === k ? "active" : ""}" onclick="switchTab('${k}')">${l}</button>`).join("")}</div>
+    ${state.tab === "buscar" && !state.query ? recentHTML() : ""}
     ${body}
   </div>`;
 }
@@ -142,9 +242,22 @@ window.switchTab = (t) => {
 function renderDetail() {
   if (state.loading) return `<div class="wrap"><button class="back" onclick="go({view:'library'})">‹ Voltar</button><div class="loading">Carregando…</div></div>`;
   if (state.error) return `<div class="wrap"><button class="back" onclick="go({view:'library'})">‹ Voltar</button><div class="err">${esc(state.error)}</div></div>`;
-  const m = state.manga; const pr = progress[m.id];
+  const m = state.manga; const pr = prog(m.id);
 
-  const chapters = m.chapters.length ? m.chapters.map((c, i) => {
+  // ordem da lista: 1→último, último→1, ou a partir de onde parou
+  const order = state.chOrder || (pr ? "resume" : "asc");
+  let idxs = m.chapters.map((_, i) => i);
+  if (order === "desc") idxs.reverse();
+  else if (order === "resume" && pr) idxs = idxs.slice(Math.min(pr.chIdx, idxs.length - 1));
+  const skipped = m.chapters.length - idxs.length;
+  const orders = [["asc", "1 → último"], ["desc", "Último → 1"], ...(pr ? [["resume", "Onde parei"]] : [])];
+  const orderBar = m.chapters.length > 1
+    ? `<div class="tabs" style="margin:0 0 10px">${orders.map(([k, l]) => `<button class="tab ${order === k ? "active" : ""}" onclick="setOrder('${k}')">${l}</button>`).join("")}</div>` : "";
+  const skippedBtn = order === "resume" && skipped > 0
+    ? `<button class="ch-item" style="justify-content:center;color:var(--muted)" onclick="setOrder('asc')">‹ ${skipped} capítulo${skipped > 1 ? "s" : ""} anterior${skipped > 1 ? "es" : ""}</button>` : "";
+
+  const chapters = m.chapters.length ? skippedBtn + idxs.map((i) => {
+    const c = m.chapters[i];
     const current = pr && pr.chIdx === i;
     return `<button class="ch-item ${pr && pr.chIdx > i ? "read" : ""}" onclick="openReader(${i},${current ? pr.page : 1})">
       <div class="ch-num">${c.number === "—" ? "Único" : "Cap " + c.number}</div>
@@ -181,10 +294,13 @@ function renderDetail() {
         <button class="btn-ghost ${isFav(m.id) ? "" : ""}" onclick="favCard('${m.id}')" title="favoritar">${isFav(m.id) ? "♥" : "♡"}</button>
       </div>
       <div class="sec-title">Capítulos · ${m.chapters.length}</div>
+      ${orderBar}
       <div class="ch-list">${chapters}</div>
     </div>
   </div>`;
 }
+
+window.setOrder = (o) => { state.chOrder = o; render(); };
 
 /* -------- leitor -------- */
 function renderReader() {
@@ -211,6 +327,8 @@ function renderReader() {
           ${hasNext ? `<button class="next-btn" onclick="openReader(${next},1)">Próximo capítulo ›</button>`
                     : `<button class="next-btn" onclick="go({view:'detail'})">Voltar aos detalhes</button>`}
         </div></div></div>`;
+    // retoma de onde parou (aproximado: rola até a imagem da página salva)
+    if (state.page > 1) document.querySelectorAll("#vs img")[state.page - 1]?.scrollIntoView();
     return;
   }
 
@@ -221,7 +339,7 @@ function renderReader() {
     <div class="paged">
       <div class="tapzone ${rtl ? "right" : "left"}" onclick="turn(-1)"></div>
       <div class="tapzone ${rtl ? "left" : "right"}" onclick="turn(1)"></div>
-      <div onclick="toggleUI()" style="max-height:100%">${total ? `<img src="${state.pages[p - 1]}" alt="">` : ""}</div>
+      <div class="page-box" onclick="toggleUI()">${total ? `<img src="${state.pages[p - 1]}" alt="">` : ""}</div>
     </div>
     <div class="reader-bar bottom ${hide}">
       <div class="page-nav">
@@ -242,10 +360,15 @@ function turn(dir) { // +1 avança
   go({ page: p });
 }
 window.turn = turn;
-window.toggleUI = () => go({ uiHidden: !state.uiHidden });
+window.toggleUI = () => {
+  state.uiHidden = !state.uiHidden;
+  // sem re-render: preserva a posição da rolagem
+  document.querySelectorAll(".reader-bar").forEach((b) => b.classList.toggle("hide", state.uiHidden));
+};
 window.toggleMode = () => {
   const order = ["paged-rtl", "paged-ltr", "vertical"];
   state.mode = order[(order.indexOf(state.mode) + 1) % order.length];
+  write(MKEY, { mode: state.mode });
   state.page = 1; render();
 };
 let vsT;

@@ -88,16 +88,18 @@ function normalizeManga(item) {
 app.get("/api/search", async (req, res) => {
   try {
     const q = (req.query.q || "").trim();
+    const offset = Math.max(0, parseInt(req.query.offset, 10) || 0);
     const query = qs({
       title: q || undefined,
       limit: 24,
+      offset,
       availableTranslatedLanguage: ["pt-br"],
       includes: ["cover_art"],
       contentRating: RATINGS,
       ...(q ? { "order[relevance]": "desc" } : { "order[followedCount]": "desc" }),
     });
     const j = await md(`/manga?${query}`);
-    res.json({ results: (j.data || []).map(normalizeManga) });
+    res.json({ results: (j.data || []).map(normalizeManga), total: j.total || 0 });
   } catch (e) {
     res.status(502).json({ error: e.message });
   }
