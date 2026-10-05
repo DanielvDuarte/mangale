@@ -1,0 +1,19 @@
+{
+  "name": "mangale",
+  "version": "1.0.0",
+  "description": "Leitor de mangá/manhwa em português — consome a API pública do MangaDex (filtrando pt-br), com proxy de imagens e favoritos.",
+  "type": "module",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "express": "^4.19.2"
+  },
+  "author": "Daniel Vieira Duarte",
+  "license": "MIT"
+}

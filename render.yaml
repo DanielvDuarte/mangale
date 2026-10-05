@@ -1,0 +1,11 @@
+services:
+  - type: web
+    name: mangale
+    runtime: docker          # se a Render reclamar, troque por: env: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: MD_USER_AGENT
+        value: "MangaLe/1.0 (leitor pessoal; contato: suportelincego@gmail.com)"

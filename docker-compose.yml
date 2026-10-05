@@ -1,0 +1,10 @@
+services:
+  mangale:
+    build: .
+    container_name: mangale
+    ports:
+      - "3000:3000"
+    environment:
+      - PORT=3000
+      # - MD_USER_AGENT=MangaLe/1.0 (seu-contato)
+    restart: unless-stopped
