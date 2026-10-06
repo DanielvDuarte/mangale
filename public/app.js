@@ -70,11 +70,17 @@ window.MangaData = {
 };
 
 /* -------- API -------- */
-async function api(path) {
-  const r = await fetch(path);
-  const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(j.error || `Erro ${r.status}`);
-  return j;
+// 502/503/504 vêm do servidor/gateway reiniciando ou sobrecarregado (ex.: lendo um PDF pesado):
+// tenta de novo algumas vezes antes de mostrar erro.
+async function api(path, tries = 4) {
+  for (let i = 1; ; i++) {
+    let r, j = {};
+    try { r = await fetch(path); j = await r.json().catch(() => ({})); } catch (e) { if (i >= tries) throw e; }
+    if (r?.ok) return j;
+    const transient = !r || [502, 503, 504].includes(r.status);
+    if (!transient || i >= tries) throw new Error(j.error || (r ? `Erro ${r.status}` : "sem conexão com o servidor"));
+    await new Promise((ok) => setTimeout(ok, 1500 * i));
+  }
 }
 
 /* -------- navegação -------- */
