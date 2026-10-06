@@ -3,7 +3,7 @@
    A API (/api/*) nunca é cacheada aqui. Estratégia: rede primeiro, cache como reserva,
    assim uma atualização do site aparece na hora (sem ficar preso em versão velha). */
 
-const CACHE = "mangale-shell-v1";
+const CACHE = "mangale-shell-v2";
 const SHELL = ["/", "/styles.css", "/app.js", "/manifest.webmanifest", "/icons/icon-192.png"];
 
 self.addEventListener("install", (e) => {
