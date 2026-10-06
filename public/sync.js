@@ -57,32 +57,63 @@
     } catch (e) { console.warn("[sync] gravação falhou:", e.message); }
   }
 
+  const esc = (t) => String(t || "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+  // select_account: sempre deixa escolher a conta (em vez de reaproveitar a última automaticamente)
   async function login() {
     const provider = new firebase.auth.GoogleAuthProvider();
+    provider.setCustomParameters({ prompt: "select_account" });
     try {
       await auth.signInWithPopup(provider);
+      closeMenu();
     } catch (e) {
       if (e.code === "auth/popup-closed-by-user" || e.code === "auth/cancelled-popup-request") return;
       if (e.code === "auth/popup-blocked" || e.code === "auth/operation-not-supported-in-this-environment") {
         return auth.signInWithRedirect(provider);
       }
+      if (e.code === "auth/unauthorized-domain") {
+        return alert(`Este endereço (${location.hostname}) não está autorizado no Firebase.\n\n` +
+          `Firebase Console → Authentication → Settings → Authorized domains → Add domain → ${location.hostname}`);
+      }
       alert("Não foi possível entrar: " + (e.message || e.code));
     }
   }
 
+  async function logout() {
+    closeMenu();
+    clearTimeout(pushTimer);
+    try { await doPush(); } catch (_) {} // garante que o que ficou pendente foi para a nuvem
+    await auth.signOut();
+  }
+
+  function closeMenu() { document.getElementById("acct-ov")?.remove(); }
+
   function menu() {
     if (!user) return;
-    if (confirm(`Conectado como ${user.email}.\n\nSair desta conta? (seus dados continuam salvos na nuvem)`)) auth.signOut();
+    closeMenu();
+    const ov = document.createElement("div");
+    ov.id = "acct-ov"; ov.className = "acct-ov";
+    ov.onclick = (e) => { if (e.target === ov) closeMenu(); };
+    const photo = user.photoURL ? `<img src="${esc(user.photoURL)}" alt="" referrerpolicy="no-referrer">` : `<div class="acct-ph">☁</div>`;
+    ov.innerHTML = `<div class="acct-card" role="dialog" aria-label="Conta">
+      <div class="acct-head">${photo}<div class="acct-who">
+        <b>${esc(user.displayName || "Conta Google")}</b><span>${esc(user.email)}</span></div></div>
+      <p class="acct-note">☁ Favoritos e “continuar lendo” sincronizados com esta conta.</p>
+      <button class="acct-act" onclick="MangaSync.login()">Trocar de conta</button>
+      <button class="acct-act danger" onclick="MangaSync.logout()">Sair</button>
+      <button class="acct-act ghost" onclick="MangaSync.closeMenu()">Fechar</button>
+    </div>`;
+    document.body.appendChild(ov);
   }
 
   function btnHTML() {
     if (!ready) return "";
     if (!user) return `<button class="login-btn" onclick="MangaSync.login()">Entrar com Google</button>`;
-    const photo = user.photoURL ? `<img src="${user.photoURL}" alt="" referrerpolicy="no-referrer">` : "";
-    return `<button class="user-btn" onclick="MangaSync.menu()" title="${(user.email || "").replace(/"/g, "")}">${photo}<span>☁</span></button>`;
+    const photo = user.photoURL ? `<img src="${esc(user.photoURL)}" alt="" referrerpolicy="no-referrer">` : "";
+    return `<button class="user-btn" onclick="MangaSync.menu()" title="${esc(user.email)}">${photo}<span>${esc((user.displayName || user.email || "Conta").split(/[ @]/)[0])}</span></button>`;
   }
 
-  window.MangaSync = { login, menu, btnHTML, push: schedulePush };
+  window.MangaSync = { login, logout, menu, closeMenu, btnHTML, push: schedulePush };
 
   (async () => {
     try {

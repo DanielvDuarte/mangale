@@ -61,4 +61,8 @@ window.FIREBASE_CONFIG = {
 - Ao entrar pela primeira vez, o que já existe no aparelho é enviado para a conta
   (nada é perdido) e mesclado com o que houver na nuvem.
 - Conflitos: vale a alteração mais recente de cada obra.
-- Sair da conta (clique na foto no topo) não apaga nada, nem local nem na nuvem.
+- Toque na foto/nome no topo para ver a conta conectada, **Trocar de conta** ou **Sair**.
+  Sair não apaga nada, nem local nem na nuvem.
+- Erro `auth/unauthorized-domain`: o endereço que você abriu (ex.: IP do computador, outro
+  domínio) precisa estar em **Authentication → Settings → Authorized domains**. Abra o app
+  pelo domínio do Render no celular, ou adicione o domínio usado.
