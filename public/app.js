@@ -365,10 +365,14 @@ window.setOrder = (o) => { state.chOrder = o; render(); };
 function renderReader() {
   const m = state.manga, ch = m.chapters[state.chIdx];
   const hide = state.uiHidden ? "hide" : "";
+  const hasPrev = state.chIdx > 0, hasNext = state.chIdx < m.chapters.length - 1;
   const topBar = `<div class="reader-bar top ${hide}">
-    <button class="rb-back" onclick="go({view:'detail'})">‹</button>
+    <button class="rb-back" onclick="go({view:'detail'})" title="Voltar à obra">‹</button>
+    <button class="rb-logo" onclick="go({view:'library'})" title="Menu principal"><img src="/icons/favicon-48.png" alt="MangáLê"></button>
     <div class="rb-title"><div class="t">${esc(m.titlePt)}</div>
       <div class="s">Cap ${ch.number}${ch.title ? " · " + esc(ch.title) : ""}</div></div>
+    <button class="rb-ch" onclick="openReader(${state.chIdx - 1},1)" title="Capítulo anterior" aria-label="Capítulo anterior" ${hasPrev ? "" : "disabled"}>«</button>
+    <button class="rb-ch" onclick="openReader(${state.chIdx + 1},1)" title="Próximo capítulo" aria-label="Próximo capítulo" ${hasNext ? "" : "disabled"}>»</button>
     <button class="mode-btn" onclick="toggleMode()">${state.mode === "vertical" ? "↕ Rolagem" : "⇄ Página"}</button>
   </div>`;
 
