@@ -100,10 +100,28 @@ export const taiyo = {
     if (!r.ok) throw new Error(`Taiyō capítulo ${r.status}`);
     const html = await r.text();
 
-    // O Next.js embute os dados no HTML: ..."pages":[{"id":"...","extension":"jpg"},...]
-    const block = html.match(/\\"pages\\":\[(.*?)\]/)?.[1] || "";
-    const files = [...block.matchAll(/\\"id\\":\\"([0-9a-f-]{36})\\",\\"extension\\":\\"(\w+)\\"/g)];
-    if (!files.length) throw new Error("Taiyō: páginas não encontradas");
+    // O Next.js embute os dados no HTML (com aspas escapadas: \\"pages\\":[...]). Normaliza e tenta
+    // mais de um formato, para sobreviver a pequenas mudanças do site.
+    const txt = html.replace(/\\+"/g, '"');
+    const U = "[0-9a-fA-F-]{36}";
+    const seen = new Set();
+    const files = [];
+    const add = (id, ext) => { if (!seen.has(id)) { seen.add(id); files.push([null, id, ext]); } };
+
+    const start = txt.search(/"pages"\s*:\s*\[/);
+    const block = start >= 0 ? txt.slice(start, start + 200_000) : "";
+    for (const m of block.matchAll(new RegExp(`\\{[^{}]*?"id"\\s*:\\s*"(${U})"[^{}]*?"extension"\\s*:\\s*"(\\w+)"[^{}]*?\\}`, "g"))) add(m[1], m[2]);
+    if (!files.length) {
+      for (const m of block.matchAll(new RegExp(`\\{[^{}]*?"extension"\\s*:\\s*"(\\w+)"[^{}]*?"id"\\s*:\\s*"(${U})"[^{}]*?\\}`, "g"))) add(m[2], m[1]);
+    }
+    if (!files.length) { // último recurso: URLs do CDN que aparecem direto no HTML
+      for (const m of txt.matchAll(new RegExp(`/chapters/${chapterId}/(${U})\\.(\\w+)`, "g"))) add(m[1], m[2]);
+    }
+    if (!files.length) {
+      const title = html.match(/<title>([^<]*)/i)?.[1]?.trim() || "";
+      console.warn(`[taiyo] sem páginas: capítulo ${chapterId}, html ${html.length}b, título "${title}"`);
+      throw new Error("Taiyō: páginas não encontradas");
+    }
     return files.map(
       ([, id, ext]) => `/api/image?url=${encodeURIComponent(`${CDN}/medias/${mediaId}/chapters/${chapterId}/${id}.${ext}`)}`
     );
