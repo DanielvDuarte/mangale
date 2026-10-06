@@ -118,6 +118,13 @@ window.setSource = (src) => {
   openDetail(id, src, true);
 };
 
+// "2026-10-02T…" -> "02/10/2026" (sem passar por fuso, para o dia não "pular")
+function fmtDate(iso) {
+  const [y, mo, d] = String(iso).slice(0, 10).split("-");
+  return y && mo && d ? `${d}/${mo}/${y}` : "";
+}
+const srcName = (m, id) => (m.sources.find((s) => s.id === id) || {}).name || "";
+
 // Onde o usuário parou nesta lista de capítulos. A lista muda conforme a fonte, então
 // procura pelo NÚMERO do capítulo (e não pela posição). Sem o mesmo número, usa o mais próximo.
 function resumePoint(m, pr) {
@@ -282,7 +289,8 @@ function renderDetail() {
   const chapters = m.chapters.length ? skippedBtn + idxs.map((i) => {
     const c = m.chapters[i];
     const current = at && at.idx === i;
-    const info = [c.pages ? `${c.pages} págs` : "", c.group ? esc(c.group) : "", current && at.page > 1 ? `parou na pág. ${at.page}` : ""].filter(Boolean).join(" · ");
+    const via = m.source.id === "merged" ? srcName(m, c.source) : "";
+    const info = [c.pages ? `${c.pages} págs` : "", c.group ? esc(c.group) : "", c.date ? fmtDate(c.date) : "", via, current && at.page > 1 ? `parou na pág. ${at.page}` : ""].filter(Boolean).join(" · ");
     return `<button class="ch-item ${at && at.idx > i ? "read" : ""}" onclick="openReader(${i},${current ? at.page : 1})">
       <div class="ch-num">${c.number === "—" ? "Único" : "Cap " + c.number}</div>
       <div class="ch-main"><div class="t">${esc(c.title) || "Capítulo " + c.number}</div>
@@ -290,13 +298,19 @@ function renderDetail() {
       <div class="ch-go">›</div></button>`;
   }).join("") : `<div class="empty">${forcedSource(m.id) ? "Esta fonte não tem capítulos desta obra. Toque em “Automático” para voltar." : "Nenhum capítulo em pt-br encontrado em nenhuma das fontes."}</div>`;
 
-  // fonte dos capítulos (a com mais capítulos, ou a escolhida à mão)
+  // painel de atualização: até onde cada fonte vai, e se estamos em dia com os sites de referência
   const forced = forcedSource(m.id);
+  const latestNum = m.latest ? Number(m.latest.number) : null;
   const srcBar = m.source ? `<div class="srcbar">
-      <span>Fonte: <b>${esc(m.source.name)}</b>${forced ? " (escolhida)" : m.sources.length > 1 ? " (a com mais capítulos)" : ""}</span>
-      ${m.sources.length > 1 ? `<div class="tabs" style="margin:6px 0 0">${m.sources.map((s) =>
-        `<button class="tab ${s.id === m.source.id ? "active" : ""}" onclick="setSource('${s.id}')">${esc(s.name)} · ${s.count}</button>`).join("")}${forced
-        ? `<button class="tab" onclick="setSource('')">Automático</button>` : ""}</div>` : ""}
+      ${m.latest ? `<div class="fresh">Último capítulo disponível: <b>Cap ${esc(String(m.latest.number))}</b>${m.latest.date ? ` · ${fmtDate(m.latest.date)}` : ""}${m.latest.source ? ` <span class="muted">(${esc(m.latest.source)})</span>` : ""}</div>` : ""}
+      ${(m.references || []).map((r) => {
+        const ahead = r.latest != null && latestNum != null && Number(r.latest) > latestNum;
+        return `<div class="ref ${ahead ? "warn" : "ok"}">${ahead ? "⚠ " : "✓ "}${esc(r.name)} (referência): até o <b>Cap ${esc(String(r.latest ?? "?"))}</b>${r.latestDate ? ` · ${fmtDate(r.latestDate)}` : ""}
+          — ${ahead ? "está à frente de nós" : "estamos em dia"} <a href="${esc(r.url)}" target="_blank" rel="noopener noreferrer">abrir ↗</a></div>`;
+      }).join("")}
+      <div class="muted" style="margin-top:8px">Lista: <b>${esc(m.source.name)}</b>${forced ? " (escolhida)" : m.sources.length > 1 ? " — junta o melhor de cada fonte" : ""}${m.sources.some((s) => latestNum != null && s.latest != null && Number(s.latest) < latestNum) ? " · ⚠ = fonte atrás das demais" : ""}</div>
+      ${m.sources.length ? `<div class="tabs" style="margin:6px 0 0">${m.sources.length > 1 ? `<button class="tab ${m.source.id === "merged" ? "active" : ""}" onclick="setSource('')">Combinadas</button>` : ""}${m.sources.map((s) =>
+        `<button class="tab ${s.id === m.source.id ? "active" : ""}" onclick="setSource('${s.id}')" title="${s.count} capítulos${s.latestDate ? ` · último em ${fmtDate(s.latestDate)}` : ""}">${esc(s.name)} · até ${s.latest ?? "—"}${latestNum != null && s.latest != null && Number(s.latest) < latestNum ? " ⚠" : ""}</button>`).join("")}</div>` : ""}
     </div>` : "";
 
   const ctaCh = at ? at.idx : 0, ctaPage = at ? at.page : 1;

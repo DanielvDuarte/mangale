@@ -63,6 +63,7 @@ export const mangadex = {
           title: at.title || "",
           pages: at.pages || 0,
           group: (ch.relationships || []).find((r) => r.type === "scanlation_group")?.attributes?.name || "",
+          date: at.publishAt || at.readableAt || null,
         });
       }
       offset += limit;

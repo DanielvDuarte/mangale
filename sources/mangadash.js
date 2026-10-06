@@ -27,11 +27,20 @@ async function getHtml(path) {
 const mangaPages = ttlCache({ ttlMs: 5 * 60_000, max: 50 });
 const mangaHtml = (slug) => mangaPages.get(slug, () => getHtml(`/manga/${slug}`));
 
+// Devolve [{ n: "342", date: "2026-10-02" | null }] em ordem crescente.
 function parseChapters(html, slug) {
   const re = new RegExp(`/capitulo/${slug.replace(/[-/\\^$*+?.()|[\]{}]/g, "\\$&")}/(\\d+(?:\\.\\d+)?)`, "g");
   const nums = new Set();
   for (const m of html.matchAll(re)) nums.add(m[1]);
-  return [...nums].sort((a, b) => Number(a) - Number(b));
+
+  // a data (dd/mm/aaaa) vem no mesmo bloco de cada capítulo
+  const dates = new Map();
+  for (const block of html.split('class="chapter-row"').slice(1)) {
+    const n = block.match(/data-chapter-number="(\d+(?:\.\d+)?)"/)?.[1];
+    const d = block.match(/fa-calendar"><\/i>\s*(\d{2})\/(\d{2})\/(\d{4})/);
+    if (n !== undefined && d && !dates.has(n)) dates.set(n, `${d[3]}-${d[2]}-${d[1]}`);
+  }
+  return [...nums].sort((a, b) => Number(a) - Number(b)).map((n) => ({ n, date: dates.get(n) || null }));
 }
 
 // Resultados da busca: [{ slug, title }]
@@ -65,12 +74,13 @@ export const mangadash = {
   },
 
   async chapters(slug) {
-    return parseChapters(await mangaHtml(slug), slug).map((n) => ({
+    return parseChapters(await mangaHtml(slug), slug).map(({ n, date }) => ({
       id: `mangadash:${slug}:${n}`,
       number: n,
       title: "",
       pages: 0, // a quantidade real só se sabe ao abrir o PDF
       group: "",
+      date,
     }));
   },
 

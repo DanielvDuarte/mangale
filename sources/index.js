@@ -1,19 +1,23 @@
-// Escolha da fonte de capítulos.
-// Para cada obra (id do MangaDex), pergunta a todas as fontes quantos capítulos têm e
-// apresenta a lista da que tiver MAIS. Empate: vence a de maior prioridade (ordem abaixo).
+// Fontes de capítulos.
+// Para cada obra (id do MangaDex), consulta TODAS as fontes e COMBINA as listas: cada capítulo
+// vem da fonte que o tem (em empate, a de maior prioridade, abaixo). Assim ficamos com os
+// capítulos antigos de uma fonte e os mais novos de outra — o que importa é estar em dia, e
+// a fonte com "mais capítulos" nem sempre é a mais atualizada.
 // Uma fonte que falha ou não acha a obra é simplesmente ignorada.
 
 import { ttlCache } from "../lib/cache.js";
 import { mangadex } from "./mangadex.js";
 import { taiyo } from "./taiyo.js";
 import { mangadash } from "./mangadash.js";
+import { REFERENCES } from "./references.js";
 
-// Ordem = prioridade no empate (a mais estável/leve primeiro).
+// Ordem = prioridade no empate de um mesmo capítulo (imagens leves antes do PDF convertido).
 export const SOURCES = { mangadex, taiyo, mangadash };
 const EXTRAS = [taiyo, mangadash]; // fontes que precisam achar a obra pelo título
 
 const pickCache = ttlCache({ ttlMs: 10 * 60_000 });
 const listCache = ttlCache({ ttlMs: 15 * 60_000 });
+const refCache = ttlCache({ ttlMs: 15 * 60_000 });
 
 async function candidatesFor(mangaId, titles) {
   const jobs = [
@@ -29,37 +33,94 @@ async function candidatesFor(mangaId, titles) {
 
 const loadList = (c) => listCache.get(`ch:${c.source.id}:${c.ref}`, () => c.source.chapters(c.ref));
 
-// Devolve { chapters, source, sources } — `force` (id de fonte) escolhe manualmente.
+// "10.0" e "10" são o mesmo capítulo; o que não é número ("—") fica como está.
+const numKey = (n) => { const x = Number(n); return n !== "—" && !isNaN(x) ? String(x) : String(n); };
+
+// Maior número de capítulo de uma lista e a data dele (para "até onde esta fonte vai").
+function latestOf(chapters) {
+  let best = null;
+  for (const c of chapters) {
+    const n = Number(c.number);
+    if (!isNaN(n) && c.number !== "—" && (!best || n > best.n)) best = { n, number: c.number, date: c.date || null };
+  }
+  return best;
+}
+
+// Junta as listas: cada capítulo vem da primeira fonte (por prioridade) que o tem.
+function combine(loaded) {
+  const byNum = new Map();
+  const used = new Map(loaded.map((c) => [c.source.id, 0]));
+  for (const c of loaded) {
+    for (const ch of c.chapters) {
+      const k = numKey(ch.number);
+      if (byNum.has(k)) continue;
+      byNum.set(k, { ...ch, source: c.source.id });
+      used.set(c.source.id, used.get(c.source.id) + 1);
+    }
+  }
+  const chapters = [...byNum.values()].sort((a, b) => {
+    const x = Number(a.number), y = Number(b.number);
+    const nx = a.number === "—" || isNaN(x), ny = b.number === "—" || isNaN(y);
+    return nx !== ny ? (nx ? 1 : -1) : nx ? 0 : x - y;
+  });
+  return { chapters, used };
+}
+
+// Devolve { chapters, source, sources, latest }.
+//  - sem `force`: capítulos combinados de todas as fontes;
+//  - `force` (id de uma fonte): só os capítulos dela.
 export async function pickChapters({ mangaId, titles, force }) {
   const candidates = await pickCache.get(`pick:${mangaId}`, () => candidatesFor(mangaId, titles));
   if (!candidates.length) throw new Error("Nenhuma fonte respondeu");
 
   const order = Object.keys(SOURCES);
-  const byCount = (a, b) => b.count - a.count || order.indexOf(a.source.id) - order.indexOf(b.source.id);
+  const byPriority = (a, b) => order.indexOf(a.source.id) - order.indexOf(b.source.id);
 
-  // A contagem rápida é aproximada (pode incluir duplicatas). Quando a disputa é próxima,
-  // compara pelas listas reais (já deduplicadas) das fontes que podem vencer.
-  const top = Math.max(...candidates.map((c) => c.count));
-  const finalists = candidates.filter((c) => c.count > 0 && c.count >= top * 0.6);
+  // Carrega a lista completa de cada fonte que achou a obra (em paralelo; fica em cache).
   const loaded = (
-    await Promise.allSettled(finalists.map(async (c) => {
+    await Promise.allSettled(candidates.filter((c) => c.count > 0).map(async (c) => {
       const chapters = await loadList(c);
-      return { ...c, chapters, count: chapters.length };
+      return { ...c, chapters, count: chapters.length, latest: latestOf(chapters) };
     }))
-  ).filter((r) => r.status === "fulfilled").map((r) => r.value);
+  ).filter((r) => r.status === "fulfilled" && r.value.chapters.length).map((r) => r.value).sort(byPriority);
 
-  const exact = new Map(loaded.map((c) => [c.source.id, c]));
-  const merged = candidates.map((c) => exact.get(c.source.id) || c);
-  const ranked = (loaded.length ? loaded : merged).sort(byCount);
+  if (!loaded.length) {
+    // nenhuma fonte tem capítulos: devolve vazio, mas ainda mostra quais fontes responderam
+    const sources = candidates.sort(byPriority).map((c) => ({ id: c.source.id, name: c.source.name, count: 0, latest: null, latestDate: null, used: 0 }));
+    return { chapters: [], source: { id: "merged", name: "Todas as fontes" }, sources, latest: null };
+  }
 
-  let chosen = (force && merged.find((c) => c.source.id === force)) || ranked[0] || [...merged].sort(byCount)[0];
-  if (!chosen.chapters) chosen = { ...chosen, chapters: await loadList(chosen) };
+  const { chapters: mergedChapters, used } = combine(loaded);
+  const forced = force && loaded.find((c) => c.source.id === force);
+  const chapters = forced ? forced.chapters.map((ch) => ({ ...ch, source: forced.source.id })) : mergedChapters;
 
+  // estatísticas por fonte: quantos capítulos tem, até qual vai e quantos entram na lista combinada
+  const sources = loaded.map((c) => ({
+    id: c.source.id,
+    name: c.source.name,
+    count: c.count,
+    latest: c.latest?.number ?? null,
+    latestDate: c.latest?.date ?? null,
+    used: used.get(c.source.id) || 0,
+  })).sort((a, b) => Number(b.latest ?? -1) - Number(a.latest ?? -1) || order.indexOf(a.id) - order.indexOf(b.id));
+
+  const top = latestOf(chapters);
+  const topSource = top && chapters.find((c) => c.number === top.number)?.source;
   return {
-    chapters: chosen.chapters,
-    source: { id: chosen.source.id, name: chosen.source.name },
-    sources: [...merged].sort(byCount).map((c) => ({ id: c.source.id, name: c.source.name, count: c.count })),
+    chapters,
+    source: forced ? { id: forced.source.id, name: forced.source.name } : { id: "merged", name: "Todas as fontes" },
+    sources,
+    latest: top ? { number: top.number, date: top.date, source: SOURCES[topSource]?.name || null } : null,
   };
+}
+
+// Sites que só usamos para COMPARAR atualização (não para ler). Falhas são ignoradas.
+export async function findReferences(mangaId, titles) {
+  return refCache.get(`ref:${mangaId}`, async () => {
+    const res = await Promise.allSettled(REFERENCES.map((r) => r.find(titles)));
+    res.forEach((r, i) => { if (r.status === "rejected") console.warn(`[referência] falhou (${REFERENCES[i].id}):`, r.reason?.message); });
+    return res.filter((r) => r.status === "fulfilled" && r.value).map((r) => r.value);
+  });
 }
 
 // id de capítulo: "<fonte>:<ref>" para fontes extras; sem prefixo = MangaDex.

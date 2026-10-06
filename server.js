@@ -13,7 +13,7 @@ import { ttlCache, byteLru } from "./lib/cache.js";
 import { http, RATINGS } from "./lib/config.js";
 import { renderPdfPage, pdfAvailable } from "./lib/pdf.js";
 import { md, qs } from "./sources/mangadex.js";
-import { pickChapters, sourceForChapter } from "./sources/index.js";
+import { pickChapters, findReferences, sourceForChapter } from "./sources/index.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = process.env.PORT || 3000;
@@ -133,10 +133,16 @@ app.get("/api/manga/:id", async (req, res) => {
     const author = (detail.data.relationships || []).find((r) => r.type === "author");
     manga.author = author?.attributes?.name || null;
 
-    const { chapters, source, sources } = await pickChapters({ mangaId: id, titles: allTitles(detail.data), force });
-    manga.chapters = chapters;
-    manga.source = source;
-    manga.sources = sources;
+    const titles = allTitles(detail.data);
+    const [picked, references] = await Promise.all([
+      pickChapters({ mangaId: id, titles, force }),
+      findReferences(id, titles),
+    ]);
+    manga.chapters = picked.chapters;
+    manga.source = picked.source;
+    manga.sources = picked.sources;
+    manga.latest = picked.latest;
+    manga.references = references; // sites só para comparar atualização
     res.json(manga);
   } catch (e) {
     res.status(502).json({ error: e.message });

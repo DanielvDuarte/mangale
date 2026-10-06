@@ -87,6 +87,7 @@ export const taiyo = {
         title: c.title || "",
         pages: 0, // o Taiyō não informa na listagem
         group: (c.scans || []).map((s) => s.name).join(" + "),
+        date: c.createdAt || null,
       });
     }
     return [...seen.values()];
