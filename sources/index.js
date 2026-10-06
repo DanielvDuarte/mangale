@@ -114,6 +114,18 @@ export async function pickChapters({ mangaId, titles, force }) {
   };
 }
 
+// "Atualizar": faz as próximas chamadas desta obra buscarem tudo de novo nas fontes.
+export async function refreshManga(mangaId) {
+  // as listas estão em cache por (fonte, ref): descobre quais usar a partir do último resultado
+  const known = pickCache.peek(`pick:${mangaId}`) || [];
+  for (const c of known) {
+    listCache.del(`ch:${c.source.id}:${c.ref}`);
+    c.source.forget?.(c.ref);
+  }
+  pickCache.del(`pick:${mangaId}`);
+  refCache.del(`ref:${mangaId}`);
+}
+
 // Sites que só usamos para COMPARAR atualização (não para ler). Falhas são ignoradas.
 export async function findReferences(mangaId, titles) {
   return refCache.get(`ref:${mangaId}`, async () => {

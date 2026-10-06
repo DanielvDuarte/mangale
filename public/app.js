@@ -103,14 +103,17 @@ window.loadMore = loadMore;
 const SKEY = "mangale_source_v1";
 const forcedSource = (id) => read(SKEY)[id] || null;
 
-async function openDetail(id, source, keepOrder) {
+async function openDetail(id, source, keepOrder, refresh) {
   const force = source === undefined ? forcedSource(id) : source; // "" = voltar ao automático
   go({ view: "detail", loading: true, error: null, manga: null, chOrder: keepOrder ? state.chOrder : null });
+  const q = [force ? `source=${encodeURIComponent(force)}` : "", refresh ? "refresh=1" : ""].filter(Boolean).join("&");
   try {
-    const manga = await api(`/api/manga/${id}${force ? `?source=${encodeURIComponent(force)}` : ""}`);
+    const manga = await api(`/api/manga/${id}${q ? `?${q}` : ""}`);
     go({ manga, loading: false });
   } catch (e) { go({ loading: false, error: e.message }); }
 }
+// Botão "Atualizar": busca a obra de novo nas fontes, ignorando o que o servidor tinha guardado.
+window.refreshDetail = () => openDetail(state.manga.id, undefined, true, true);
 window.setSource = (src) => {
   const id = state.manga.id, all = read(SKEY);
   if (src) all[id] = src; else delete all[id];
@@ -301,7 +304,15 @@ function renderDetail() {
   // painel de atualização: até onde cada fonte vai, e se estamos em dia com os sites de referência
   const forced = forcedSource(m.id);
   const latestNum = m.latest ? Number(m.latest.number) : null;
+  // Possível desatualização: obra em andamento com o último capítulo antigo, e nenhum site de
+  // referência confirmando que estamos em dia (se a referência tem o mesmo capítulo, está tudo certo).
+  const confirmed = (m.references || []).some((r) => r.latest != null && latestNum != null && Number(r.latest) <= latestNum);
+  const ageDays = m.latest?.date ? (Date.now() - Date.parse(String(m.latest.date).slice(0, 10))) / 86400000 : null;
+  const stale = m.status === "ongoing" && ageDays != null && ageDays > 60 && !confirmed;
+  const months = ageDays != null ? Math.floor(ageDays / 30) : 0;
   const srcBar = m.source ? `<div class="srcbar">
+      <button class="refresh-btn" onclick="refreshDetail()" title="Buscar de novo nas fontes">↻ Atualizar</button>
+      ${stale ? `<div class="ref warn">⚠ O último capítulo é de há ${months} ${months === 1 ? "mês" : "meses"} e a obra está em andamento — pode estar desatualizado. Toque em “Atualizar” para conferir de novo.</div>` : ""}
       ${m.latest ? `<div class="fresh">Último capítulo disponível: <b>Cap ${esc(String(m.latest.number))}</b>${m.latest.date ? ` · ${fmtDate(m.latest.date)}` : ""}${m.latest.source ? ` <span class="muted">(${esc(m.latest.source)})</span>` : ""}</div>` : ""}
       ${(m.references || []).map((r) => {
         const ahead = r.latest != null && latestNum != null && Number(r.latest) > latestNum;

@@ -13,7 +13,7 @@ import { ttlCache, byteLru } from "./lib/cache.js";
 import { http, RATINGS } from "./lib/config.js";
 import { renderPdfPage, pdfAvailable } from "./lib/pdf.js";
 import { md, qs } from "./sources/mangadex.js";
-import { pickChapters, findReferences, sourceForChapter } from "./sources/index.js";
+import { pickChapters, findReferences, refreshManga, sourceForChapter } from "./sources/index.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = process.env.PORT || 3000;
@@ -40,6 +40,7 @@ const pagesCache = ttlCache({ ttlMs: 10 * 60_000 }); // as URLs do MangaDex "at-
 const imageCache = byteLru(80 * 1024 * 1024);
 
 const ID_RE = /^[0-9a-f-]{36}$/i;
+const lastRefresh = new Map(); // id da obra -> quando foi atualizada à força pela última vez
 
 /* ------------------------- helpers ------------------------- */
 
@@ -127,6 +128,14 @@ app.get("/api/manga/:id", async (req, res) => {
     const id = req.params.id;
     if (!ID_RE.test(id)) return res.status(400).json({ error: "id inválido" });
     const force = (req.query.source || "").toString() || undefined;
+
+    // "Atualizar": ignora o cache desta obra (no máx. 1 vez a cada 20 s, para ninguém sobrecarregar as fontes)
+    if (req.query.refresh === "1" && Date.now() - (lastRefresh.get(id) || 0) > 20_000) {
+      lastRefresh.set(id, Date.now());
+      if (lastRefresh.size > 500) lastRefresh.delete(lastRefresh.keys().next().value);
+      await refreshManga(id);
+      detailCache.del(id);
+    }
 
     const detail = await detailCache.get(id, () => md(`/manga/${id}?${qs({ includes: ["cover_art", "author", "artist"] })}`));
     const manga = normalizeManga(detail.data);

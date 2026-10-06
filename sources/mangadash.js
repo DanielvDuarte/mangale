@@ -58,6 +58,9 @@ export const mangadash = {
   id: "mangadash",
   name: "MangaDash",
 
+  // Descarta a página da obra guardada (para o "Atualizar" buscar de novo).
+  forget(slug) { mangaPages.del(slug); },
+
   async find(titles) {
     if (!pdfAvailable()) return null; // sem conversor de PDF não dá para ler os capítulos
     const wanted = new Set(titles.map(normTitle).filter((t) => t.length >= 3));
