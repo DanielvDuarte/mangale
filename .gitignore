@@ -4,3 +4,6 @@ npm-debug.log*
 .DS_Store
 *.log
 dist/
+
+# valores secretos do relay (chave) - nunca enviar
+relay/valores-render.txt
