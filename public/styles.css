@@ -188,3 +188,9 @@ a{color:var(--accent)}
 /* gêneros: fileira rolável, sem quebrar linha */
 .genres{display:flex;gap:6px;overflow-x:auto;padding:2px 0 10px;margin-bottom:6px;scrollbar-width:thin}
 .genres .tab{flex:0 0 auto;white-space:nowrap}
+
+/* leitor em rolagem: botão flutuante "ir ao topo" */
+.to-top{position:absolute;right:16px;bottom:calc(20px + env(safe-area-inset-bottom,0px));z-index:30;width:46px;height:46px;
+  border-radius:50%;background:rgba(0,0,0,.72);color:#fff;border:1px solid rgba(255,255,255,.25);font-size:22px;line-height:1;
+  opacity:0;pointer-events:none;transition:.2s;backdrop-filter:blur(6px)}
+.to-top.show{opacity:1;pointer-events:auto}

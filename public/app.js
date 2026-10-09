@@ -535,7 +535,9 @@ function renderReader() {
           <div class="sm">${hasNext ? "Pronto pro próximo?" : "Último capítulo disponível."}</div>
           ${hasNext ? `<button class="next-btn" onclick="openReader(${next},1)">Próximo capítulo ›</button>`
                     : `<button class="next-btn" onclick="go({view:'detail'})">Voltar aos detalhes</button>`}
-        </div></div></div>`;
+        </div></div>
+      <button class="to-top" id="totop" onclick="scrollTopReader()" aria-label="Voltar ao topo" title="Voltar ao topo">↑</button></div>`;
+    lastTop = 0;
     // retoma de onde parou (aproximado: rola até a imagem da página salva)
     if (state.page > 1) document.querySelectorAll("#vs img")[state.page - 1]?.scrollIntoView();
     return;
@@ -580,8 +582,29 @@ window.toggleMode = () => {
   write(MKEY, { mode: state.mode });
   state.page = 1; render();
 };
+// Rolagem vertical: o botão "↑" leva ao topo (e mostra a barra com Menu/Voltar); rolar para cima também
+// traz a barra de volta, e rolar para baixo a esconde, para ela estar sempre a um gesto de distância.
+let lastTop = 0;
+window.scrollTopReader = () => {
+  const el = document.getElementById("vs"); if (!el) return;
+  el.scrollTo({ top: 0, behavior: "smooth" });
+  state.uiHidden = false;
+  document.querySelectorAll(".reader-bar").forEach((b) => b.classList.remove("hide"));
+};
+function barraPelaRolagem() {
+  const el = document.getElementById("vs"); if (!el) return;
+  const y = el.scrollTop, dy = y - lastTop;
+  document.getElementById("totop")?.classList.toggle("show", y > 500);
+  if (Math.abs(dy) < 24) return;               // ignora tremidas
+  lastTop = y;
+  const esconder = dy > 0 && y > 120;          // descendo: esconde; subindo (ou perto do topo): mostra
+  if (esconder === state.uiHidden) return;
+  state.uiHidden = esconder;
+  document.querySelectorAll(".reader-bar").forEach((b) => b.classList.toggle("hide", esconder));
+}
 let vsT;
 window.onVScroll = () => {
+  barraPelaRolagem();
   clearTimeout(vsT); vsT = setTimeout(() => {
     const el = document.getElementById("vs"); if (!el) return;
     const ratio = el.scrollTop / ((el.scrollHeight - el.clientHeight) || 1);
