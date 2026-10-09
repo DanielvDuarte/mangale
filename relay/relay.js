@@ -27,6 +27,7 @@ const { resumo } = await import("./cache.js");
 const pdf = await import("./pdfcache.js");
 const { carregar, agendar, registrarLeitura, rodada, resumoSeguindo } = await import("./seguir.js");
 const driveSync = await import("./drive-sync.js");
+const obraSync = await import("./obra-sync.js");
 
 const KEY = process.env.RELAY_KEY || "";
 const PORT = Number(process.env.PORT) || 8787;
@@ -73,6 +74,17 @@ http.createServer(async (req, res) => {
   if (req.headers["x-relay-key"] !== KEY) { res.statusCode = 401; return res.end("chave inválida"); }
 
   if (u.pathname === "/pdf/info" || u.pathname === "/pdf/page") return rotaPdf(u, res);
+
+  // "Guardar tudo no Drive" (uma obra inteira), pedido pelo servidor a mando do dono
+  if (u.pathname === "/drive/sync" || u.pathname === "/drive/progresso" || u.pathname === "/drive/parar") {
+    const slug = (u.searchParams.get("slug") || "").toLowerCase();
+    if (!/^[a-z0-9-]{1,80}$/.test(slug)) return json(res, 400, { error: "obra inválida" });
+    try {
+      if (u.pathname === "/drive/progresso") return json(res, 200, { ...obraSync.progresso(slug), drive: driveSync.resumoDrive() });
+      if (u.pathname === "/drive/parar") return json(res, 200, { parou: obraSync.parar(slug) });
+      return json(res, 202, obraSync.iniciar(slug));
+    } catch (e) { return json(res, 409, { error: e.message }); }
+  }
 
   if (u.pathname === "/cache/status") return json(res, 200, { ...(await resumo()), seguindo: resumoSeguindo(), pdf: pdf.disponivel(), drive: driveSync.resumoDrive() });
   if (u.pathname === "/cache/run") { // começa uma rodada agora (em segundo plano)

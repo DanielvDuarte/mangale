@@ -13,8 +13,10 @@ import { ttlCache, byteLru } from "./lib/cache.js";
 import { timingSafeEqual } from "crypto";
 import { http, RATINGS, relayConfigured, relayKey, setRelayUrl } from "./lib/config.js";
 import { renderPdfPage, pdfAvailable } from "./lib/pdf.js";
-import { relayPdfPage } from "./lib/relayPdf.js";
+import { relayPdfPage, relayJson } from "./lib/relayPdf.js";
 import { driveConfigured } from "./lib/drive.js";
+import { obraDoDrive } from "./lib/driveCatalog.js";
+import { exigirDono } from "./lib/firebaseAuth.js";
 import { md, qs } from "./sources/mangadex.js";
 import { pickChapters, findReferences, refreshManga, sourceForChapter } from "./sources/index.js";
 
@@ -155,6 +157,17 @@ app.get("/api/manga/:id", async (req, res) => {
     manga.sources = picked.sources;
     manga.latest = picked.latest;
     manga.references = references; // sites só para comparar atualização
+
+    // Estado do Drive para esta obra (botão "Guardar tudo no Drive"): quantos capítulos do MangaDash já estão lá
+    const mdSrc = picked.sources.find((s) => s.id === "mangadash");
+    const guardadosNoDrive = mdSrc && driveConfigured() ? (await obraDoDrive(mdSrc.ref))?.capitulos?.length || 0 : 0;
+    manga.drive = {
+      ativo: driveConfigured() && !!mdSrc,
+      slug: mdSrc?.ref ?? null,
+      total: mdSrc?.offline ? null : mdSrc?.count ?? 0, // null = não dá para saber agora (site/PC fora do ar)
+      guardados: guardadosNoDrive,
+      offline: !!mdSrc?.offline,
+    };
     res.json(manga);
   } catch (e) {
     res.status(502).json({ error: e.message });
@@ -220,6 +233,39 @@ app.get("/api/pdfpage", async (req, res) => {
     console.warn("[pdfpage]", e.message);
     res.status(502).send("erro ao converter a página do PDF");
   }
+});
+
+// "Guardar tudo no Drive": só o DONO (conta Google logada no app) pode mandar o relay guardar uma obra inteira.
+// O servidor confere o token de login e repassa o pedido ao relay, que faz o trabalho pesado em casa.
+const SLUG_RE = /^[a-z0-9-]{1,80}$/;
+const driveLimiter = limiter(30);
+async function pedidoDoDono(req, res) {
+  const u = await exigirDono(req, res);
+  if (!u) return null;
+  if (!driveConfigured()) { res.status(503).json({ error: "O Drive não está configurado neste servidor." }); return null; }
+  const slug = String(req.body?.slug || req.query.slug || "").toLowerCase();
+  if (!SLUG_RE.test(slug)) { res.status(400).json({ error: "obra inválida" }); return null; }
+  return slug;
+}
+const semRelay = (res) => res.status(503).json({ error: "O PC com o relay precisa estar ligado para guardar capítulos novos." });
+
+app.post("/api/drive/sync", driveLimiter, express.json({ limit: "2kb" }), async (req, res) => {
+  const slug = await pedidoDoDono(req, res); if (!slug) return;
+  const r = await relayJson(`/drive/sync?slug=${slug}`);
+  if (!r) return semRelay(res);
+  res.status(r.status === 202 ? 200 : r.status).json(r.json);
+});
+app.post("/api/drive/parar", driveLimiter, express.json({ limit: "2kb" }), async (req, res) => {
+  const slug = await pedidoDoDono(req, res); if (!slug) return;
+  const r = await relayJson(`/drive/parar?slug=${slug}`);
+  if (!r) return semRelay(res);
+  res.status(r.status).json(r.json);
+});
+app.get("/api/drive/progresso", driveLimiter, async (req, res) => {
+  const slug = await pedidoDoDono(req, res); if (!slug) return;
+  const guardados = (await obraDoDrive(slug, { fresco: true }))?.capitulos?.length || 0; // direto do Drive: vale mesmo com o PC desligado
+  const r = await relayJson(`/drive/progresso?slug=${slug}`, 8000);
+  res.json({ relayOnline: !!r, ...(r?.json || {}), guardados: Math.max(guardados, r?.json?.guardados || 0) });
 });
 
 // O relay (no PC de casa) avisa aqui a URL atual do túnel, a cada minuto. Assim a URL rápida do Cloudflare,

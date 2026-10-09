@@ -113,7 +113,10 @@
     return `<button class="user-btn" onclick="MangaSync.menu()" title="${esc(user.email)}">${photo}<span>${esc((user.displayName || user.email || "Conta").split(/[ @]/)[0])}</span></button>`;
   }
 
-  window.MangaSync = { login, logout, menu, closeMenu, btnHTML, push: schedulePush };
+  // token de login para ações de dono no servidor (ex.: guardar uma obra inteira no Drive); null se não estiver logado
+  const token = async () => (user ? user.getIdToken() : null);
+
+  window.MangaSync = { login, logout, menu, closeMenu, btnHTML, push: schedulePush, token };
 
   (async () => {
     try {

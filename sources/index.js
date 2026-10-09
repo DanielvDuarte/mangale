@@ -22,7 +22,7 @@ const refCache = ttlCache({ ttlMs: 15 * 60_000 });
 async function candidatesFor(mangaId, titles) {
   const jobs = [
     mangadex.count(mangaId).then((count) => ({ source: mangadex, ref: mangaId, count })),
-    ...EXTRAS.map((s) => s.find(titles).then((f) => f && { source: s, ref: f.ref, count: f.count })),
+    ...EXTRAS.map((s) => s.find(titles).then((f) => f && { source: s, ref: f.ref, count: f.count, offline: !!f.offline })),
   ];
   const results = await Promise.allSettled(jobs);
   results.forEach((r, i) => {
@@ -86,7 +86,7 @@ export async function pickChapters({ mangaId, titles, force }) {
 
   if (!loaded.length) {
     // nenhuma fonte tem capítulos: devolve vazio, mas ainda mostra quais fontes responderam
-    const sources = candidates.sort(byPriority).map((c) => ({ id: c.source.id, name: c.source.name, count: 0, latest: null, latestDate: null, used: 0 }));
+    const sources = candidates.sort(byPriority).map((c) => ({ id: c.source.id, name: c.source.name, count: 0, latest: null, latestDate: null, used: 0, ref: c.ref, offline: !!c.offline }));
     return { chapters: [], source: { id: "merged", name: "Todas as fontes" }, sources, latest: null };
   }
 
@@ -102,6 +102,8 @@ export async function pickChapters({ mangaId, titles, force }) {
     latest: c.latest?.number ?? null,
     latestDate: c.latest?.date ?? null,
     used: used.get(c.source.id) || 0,
+    ref: c.ref,                 // id da obra nessa fonte (o "slug", no MangaDash)
+    offline: !!c.offline,       // true = fonte inacessível agora; a contagem veio só do que está no Drive
   })).sort((a, b) => Number(b.latest ?? -1) - Number(a.latest ?? -1) || order.indexOf(a.id) - order.indexOf(b.id));
 
   const top = latestOf(chapters);

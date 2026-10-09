@@ -38,6 +38,10 @@ export const resumoDrive = () => ({
   noIndice: Object.entries(indice).filter(([k, e]) => k !== "__obras" && e.done).length,
 });
 
+export const tamanhoFila = () => fila.length + (trabalhando ? 1 : 0);
+// números dos capítulos desta obra que já estão no Drive (conforme o índice do relay)
+export const capitulosGuardados = (slug) => new Set(Object.keys(indice.__obras?.[slug] || {}));
+
 /* ---- lista de capítulos guardados, por obra (mangale/_indice/obra__<slug>.json) ----
    Com ela o servidor consegue LISTAR os capítulos já guardados mesmo sem acesso ao MangaDash. */
 const CK = /^mangadash:([a-z0-9-]+):(\d+(?:\.\d+)?)$/i;

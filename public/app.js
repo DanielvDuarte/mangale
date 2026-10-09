@@ -111,12 +111,81 @@ const forcedSource = (id) => read(SKEY)[id] || null;
 
 async function openDetail(id, source, keepOrder, refresh) {
   const force = source === undefined ? forcedSource(id) : source; // "" = voltar ao automático
-  go({ view: "detail", loading: true, error: null, manga: null, chOrder: keepOrder ? state.chOrder : null });
+  clearInterval(driveTimer);
+  go({ view: "detail", loading: true, error: null, manga: null, drive: null, chOrder: keepOrder ? state.chOrder : null });
   const q = [force ? `source=${encodeURIComponent(force)}` : "", refresh ? "refresh=1" : ""].filter(Boolean).join("&");
   try {
     const manga = await api(`/api/manga/${id}${q ? `?${q}` : ""}`);
-    go({ manga, loading: false });
+    const d = manga.drive;
+    go({ manga, loading: false, drive: d && d.ativo ? { slug: d.slug, guardados: d.guardados, total: d.total, offline: d.offline, rodando: false, parando: false, erro: null } : null });
   } catch (e) { go({ loading: false, error: e.message }); }
+}
+
+/* -------- Guardar a obra no Drive (só o dono; o relay faz o trabalho pesado em casa) -------- */
+let driveTimer = null;
+
+function driveInner(d) {
+  if (d.offline) return `<span class="muted">☁ Drive: o PC está desligado, então não dá para conferir nem guardar capítulos novos agora. Já guardados: <b>${d.guardados}</b>.</span>`;
+  const faltam = Math.max(0, (d.total || 0) - d.guardados);
+  let html;
+  if (d.rodando) {
+    html = `<span>☁ Guardando no Drive… <b>${d.guardados}</b> de <b>${d.total}</b>${d.parando ? " (parando…)" : ""}</span>
+      <button class="retry-btn" onclick="driveParar()">Parar</button>`;
+  } else if (d.total > 0 && faltam === 0) {
+    html = `<span class="ok">☁ Tudo guardado no Drive ✓ — <b>${d.guardados}</b> de <b>${d.total}</b> capítulos (sincronizado)</span>
+      <button class="retry-btn" onclick="driveSync()">Conferir novos</button>`;
+  } else {
+    const t = d.guardados ? `☁ Drive: <b>${d.guardados}</b> de <b>${d.total}</b> capítulos guardados (faltam ${faltam})` : `☁ Nada desta obra no Drive ainda (${d.total} capítulos)`;
+    html = `<span>${t}</span> <button class="retry-btn" onclick="driveSync()">Guardar tudo no Drive</button>`;
+  }
+  return html + (d.erro ? `<div class="ref warn">${esc(d.erro)}</div>` : "");
+}
+const driveBoxHTML = () => (state.drive ? `<div class="drivebox" id="drivebox">${driveInner(state.drive)}</div>` : "");
+function driveRedesenhar() { const el = document.getElementById("drivebox"); if (el && state.drive) el.innerHTML = driveInner(state.drive); }
+
+async function driveChamar(caminho, metodo = "POST") {
+  const tok = window.MangaSync?.token ? await window.MangaSync.token() : null;
+  if (!tok) throw new Error("Entre com o Google (botão no topo) para guardar no Drive.");
+  const r = await fetch(caminho, {
+    method: metodo,
+    headers: { Authorization: `Bearer ${tok}`, "Content-Type": "application/json" },
+    body: metodo === "POST" ? JSON.stringify({ slug: state.drive.slug }) : undefined,
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || `Erro ${r.status}`);
+  return j;
+}
+
+window.driveSync = async () => {
+  const d = state.drive; if (!d) return;
+  d.erro = null;
+  try { await driveChamar("/api/drive/sync"); d.rodando = true; driveRedesenhar(); driveVigiar(); }
+  catch (e) { d.erro = e.message; driveRedesenhar(); }
+};
+window.driveParar = async () => {
+  try { await driveChamar("/api/drive/parar"); state.drive.parando = true; }
+  catch (e) { state.drive.erro = e.message; }
+  driveRedesenhar();
+};
+
+// acompanha o envio a cada 15 s; para sozinho ao terminar, ao parar, ao sair da obra ou se o PC desligar
+function driveVigiar() {
+  clearInterval(driveTimer);
+  const slug = state.drive.slug;
+  const tick = async () => {
+    if (state.view !== "detail" || state.drive?.slug !== slug) return clearInterval(driveTimer);
+    try {
+      const p = await driveChamar(`/api/drive/progresso?slug=${slug}`, "GET");
+      const d = state.drive;
+      d.guardados = p.guardados; d.parando = !!p.parando;
+      if (p.total) d.total = p.total;
+      if (!p.relayOnline) { d.rodando = false; d.erro = "O PC com o relay está desligado: o envio parou. Ligue-o e toque em Guardar de novo."; clearInterval(driveTimer); }
+      else if (!p.rodando) { d.rodando = false; clearInterval(driveTimer); d.erro = p.erro || (p.falhas ? `${p.falhas} capítulo(s) falharam; toque em Guardar para tentar de novo.` : null); }
+      driveRedesenhar();
+    } catch { /* falha passageira: tenta no próximo ciclo */ }
+  };
+  driveTimer = setInterval(tick, 15000);
+  setTimeout(tick, 2500);
 }
 // Botão "Atualizar": busca a obra de novo nas fontes, ignorando o que o servidor tinha guardado.
 window.refreshDetail = () => openDetail(state.manga.id, undefined, true, true);
@@ -398,6 +467,7 @@ function renderDetail() {
       </div>
       <div class="sec-title">Capítulos · ${m.chapters.length}</div>
       ${srcBar}
+      ${driveBoxHTML()}
       ${orderBar}
       <div class="ch-list">${chapters}</div>
     </div>

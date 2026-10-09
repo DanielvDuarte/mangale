@@ -83,7 +83,7 @@ export const mangadash = {
       // sem acesso ao MangaDash (site fora do ar, relay/PC desligado): usa o que já está guardado no Drive
       const slug = await slugPorTitulos(wanted);
       const obra = slug && (await obraDoDrive(slug));
-      if (obra?.capitulos?.length) return { ref: slug, count: obra.capitulos.length };
+      if (obra?.capitulos?.length) return { ref: slug, count: obra.capitulos.length, offline: true }; // count = só o que está no Drive
       throw e;
     }
   },

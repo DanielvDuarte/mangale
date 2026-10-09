@@ -120,6 +120,11 @@ a{color:var(--accent)}
 .srcbar .ref.ok{color:#7ddc9a}
 .srcbar .ref.warn{color:#ffcf6b}
 .srcbar a{color:inherit;text-decoration:underline}
+.drivebox{margin:0 0 12px;padding:10px 12px;border:1px solid var(--line);background:var(--surface);border-radius:12px;
+  font-size:13.5px;line-height:1.7;display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px}
+.drivebox .ok{color:#7ddc9a}
+.drivebox .muted{color:var(--muted)}
+.drivebox .ref{flex-basis:100%;margin:0}
 .srcbar{position:relative}
 .refresh-btn{float:right;margin:0 0 6px 10px;font-size:12px;font-weight:700;padding:6px 11px;border-radius:999px;
   background:var(--elevated);border:1px solid var(--line);color:var(--text)}

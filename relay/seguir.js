@@ -52,7 +52,7 @@ export const resumoSeguindo = () => ({
   rodando,
 });
 
-async function pdfDoCapitulo(slug, numero) {
+export async function pdfDoCapitulo(slug, numero) {
   const r = await http(`https://mangadash.net/capitulo/${slug}/${numero}`);
   if (!r.ok) throw new Error(`capítulo ${numero}: HTTP ${r.status}`);
   const url = (await r.text()).match(/"pdfUrl":\s*"(https:\/\/leitor\.mangadash\.net\/storage\/[^"]+\.pdf)"/)?.[1];

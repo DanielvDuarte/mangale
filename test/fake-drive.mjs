@@ -38,6 +38,8 @@ http.createServer(async (req, res) => {
   }
   if (req.headers.authorization !== "Bearer fake") return json(res, 401, { error: { message: "token inválido" } });
 
+  // conta dona do Drive: GET /drive/v3/about
+  if (req.method === "GET" && u.pathname === "/drive/v3/about") return json(res, 200, { user: { emailAddress: process.env.FAKE_EMAIL || "dono@example.com" } });
   // listar: GET /drive/v3/files?q=...
   if (req.method === "GET" && u.pathname === "/drive/v3/files") {
     const q = u.searchParams.get("q") || "";

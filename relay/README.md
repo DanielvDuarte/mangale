@@ -95,6 +95,14 @@ GDRIVE_CLIENT_SECRET=...
 5. No **Render → Environment**, crie as mesmas 3 variáveis (`GDRIVE_CLIENT_ID`, `GDRIVE_CLIENT_SECRET`,
    `GDRIVE_REFRESH_TOKEN`) para o servidor também ler do Drive. Reinicie a bandeja.
 
+**Botão "Guardar tudo no Drive"** (na página de cada obra do MangaDash): manda **todos** os capítulos da obra
+para o Drive, em segundo plano e devagar (uma obra grande leva horas; o relay converte um capítulo, deixa o envio
+acompanhar e faz pausas). Mostra o progresso, dá para **parar**, e se a obra já está toda lá aparece
+"Tudo guardado no Drive ✓ (sincronizado)"; "Conferir novos" traz só o que foi publicado depois. Só o **dono**
+pode usar: o servidor confere o login Google do app e aceita apenas a conta dona do Drive (ou as de
+`OWNER_EMAILS`, no Render, separadas por vírgula). O PC com o relay precisa estar ligado durante o envio.
+Se o PC desligar no meio, o envio para; ao ligar, toque em "Guardar" de novo e ele continua do ponto onde parou.
+
 Com o Drive ligado, a rotina diária baixa até **50 capítulos** à frente de cada obra (`CACHE_AHEAD`), em lotes de até
 40 por rodada (`CACHE_MAX_POR_RODADA`), continuando na conferência seguinte (a cada 30 min) até acabar.
 O menu do ícone mostra "Drive: N cap." e quantos estão na fila de envio.
