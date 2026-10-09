@@ -1,30 +1,74 @@
 // Relay MangáLê — roda numa máquina COM IP BRASILEIRO (VPS no Brasil ou PC em casa).
 // O app no Render manda as requisições do MangaDash/Taiyō por aqui, então os sites enxergam um IP do Brasil.
-// Só repassa; não guarda nada. Sem dependências: `node relay.js`.
+// Também abre e converte os PDFs de capítulo aqui (e guarda as páginas em disco), para o app receber só
+// páginas pequenas em JPEG em vez do PDF inteiro. Veja README.md.
 //
-//   RELAY_KEY   (obrigatória) senha compartilhada com o app (BR_RELAY_KEY no Render)
-//   PORT        porta (padrão 8787)
+//   RELAY_KEY      (obrigatória) senha compartilhada com o app (BR_RELAY_KEY no Render)
+//   PORT           porta (padrão 8787)
+//   CACHE_DIR / CACHE_MAX_GB / CACHE_AHEAD   cache em disco (veja cache.js e seguir.js)
 
 import http from "node:http";
+import os from "node:os";
 import { Readable } from "node:stream";
+import { resumo } from "./cache.js";
+import * as pdf from "./pdfcache.js";
+import { carregar, agendar, registrarLeitura, rodada, resumoSeguindo } from "./seguir.js";
 
 const KEY = process.env.RELAY_KEY || "";
 const PORT = Number(process.env.PORT) || 8787;
 if (!KEY || KEY.length < 16) { console.error("Defina RELAY_KEY com pelo menos 16 caracteres."); process.exit(1); }
 
+// o relay trabalha em segundo plano: prioridade baixa, para nunca atrapalhar o uso normal do PC
+try { os.setPriority(0, os.constants.priority.PRIORITY_BELOW_NORMAL); } catch { /* não é crítico */ }
+
 // Só estes sites: o relay não vira um proxy aberto para a internet.
 const ALLOWED = /^(?:[a-z0-9-]+\.)*(?:mangadash\.net|taiyo\.moe)$/i;
+const PDF_PERMITIDO = /^https:\/\/leitor\.mangadash\.net\/storage\/.+\.pdf$/i; // só PDFs do MangaDash
+const CAPITULO = /^\/capitulo\/([a-z0-9-]+)\/(\d+(?:\.\d+)?)\/?$/i;
 const MAX_BODY = 1_000_000;
+
+const json = (res, status, obj) => { res.statusCode = status; res.setHeader("Content-Type", "application/json"); res.end(JSON.stringify(obj)); };
+
+async function rotaPdf(u, res) {
+  if (!pdf.disponivel()) return json(res, 501, { error: "conversor de PDF indisponível neste relay (rode `npm install` na raiz do projeto)" });
+  const url = u.searchParams.get("url") || "";
+  if (!PDF_PERMITIDO.test(url)) return json(res, 403, { error: "pdf não permitido" });
+  try {
+    if (u.pathname === "/pdf/info") return json(res, 200, { pages: await pdf.infoPdf(url) });
+    const p = parseInt(u.searchParams.get("p"), 10);
+    if (!(p >= 1 && p <= 2000)) return json(res, 400, { error: "página inválida" });
+    const buf = await pdf.paginaPdf(url, p);
+    res.statusCode = 200; res.setHeader("Content-Type", "image/jpeg"); res.end(buf);
+  } catch (e) {
+    console.error("[pdf]", e.message);
+    json(res, /fora do PDF/.test(e.message) ? 400 : 502, { error: "falha no relay: " + e.message });
+  }
+}
 
 http.createServer(async (req, res) => {
   const u = new URL(req.url, "http://x");
   if (u.pathname === "/health") return res.end("ok");
-  if (u.pathname !== "/fetch") { res.statusCode = 404; return res.end(); }
   if (req.headers["x-relay-key"] !== KEY) { res.statusCode = 401; return res.end("chave inválida"); }
+
+  if (u.pathname === "/pdf/info" || u.pathname === "/pdf/page") return rotaPdf(u, res);
+
+  if (u.pathname === "/cache/status") return json(res, 200, { ...(await resumo()), seguindo: resumoSeguindo(), pdf: pdf.disponivel() });
+  if (u.pathname === "/cache/run") { // começa uma rodada agora (em segundo plano)
+    rodada("manual").catch((e) => console.error("[cache]", e.message));
+    return json(res, 202, { ok: true });
+  }
+
+  if (u.pathname !== "/fetch") { res.statusCode = 404; return res.end(); }
 
   let target;
   try { target = new URL(u.searchParams.get("url")); } catch { res.statusCode = 400; return res.end("url inválida"); }
   if (target.protocol !== "https:" || !ALLOWED.test(target.hostname)) { res.statusCode = 403; return res.end("host não permitido"); }
+
+  // lembra qual capítulo do MangaDash foi aberto (para o cache diário saber quais obras acompanhar)
+  if (/^(?:www\.)?mangadash\.net$/i.test(target.hostname)) {
+    const m = target.pathname.match(CAPITULO);
+    if (m) registrarLeitura(m[1].toLowerCase(), m[2]);
+  }
 
   let headers = {};
   try { headers = JSON.parse(req.headers["x-relay-headers"] || "{}"); } catch { /* sem cabeçalhos extras */ }
@@ -45,4 +89,9 @@ http.createServer(async (req, res) => {
   } catch (e) {
     res.statusCode = 502; res.end("falha no relay: " + e.message);
   }
-}).listen(PORT, () => console.log(`Relay ouvindo na porta ${PORT}`));
+}).listen(PORT, async () => {
+  console.log(`Relay ouvindo na porta ${PORT}`);
+  await carregar();
+  agendar();
+  console.error(`[relay] cache em ${(await resumo()).pasta} | conversor de PDF: ${pdf.disponivel() ? "ok" : "indisponível"}`);
+});

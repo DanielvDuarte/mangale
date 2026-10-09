@@ -13,6 +13,7 @@ import { ttlCache, byteLru } from "./lib/cache.js";
 import { timingSafeEqual } from "crypto";
 import { http, RATINGS, relayConfigured, relayKey, setRelayUrl } from "./lib/config.js";
 import { renderPdfPage, pdfAvailable } from "./lib/pdf.js";
+import { relayPdfPage } from "./lib/relayPdf.js";
 import { md, qs } from "./sources/mangadex.js";
 import { pickChapters, findReferences, refreshManga, sourceForChapter } from "./sources/index.js";
 
@@ -164,6 +165,7 @@ app.get("/api/chapter/:id", async (req, res) => {
   try {
     const id = req.params.id;
     if (!/^[\w:.-]{1,200}$/.test(id)) return res.status(400).json({ error: "id inválido" });
+    if (req.query.refresh === "1") pagesCache.del(id); // botão "Tentar de novo" do leitor
     const { source, ref } = sourceForChapter(id);
     const pages = await pagesCache.get(id, () => source.pages(ref));
     res.json({ pages });
@@ -206,7 +208,8 @@ app.get("/api/pdfpage", async (req, res) => {
     const key = `pdf:${url}#${p}`;
     let img = imageCache.get(key);
     if (!img) {
-      img = { type: "image/jpeg", buf: await renderPdfPage(url, p) };
+      // com relay, a página já vem convertida (e guardada em disco) de lá; senão converte aqui mesmo
+      img = { type: "image/jpeg", buf: (await relayPdfPage(url, p)) ?? (await renderPdfPage(url, p)) };
       imageCache.set(key, img);
     }
     res.set("Content-Type", img.type);

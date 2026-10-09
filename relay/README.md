@@ -39,6 +39,22 @@ $l.WorkingDirectory = "$p\relay"; $l.IconLocation = "$p\relay\mangale.ico"; $l.W
 
 Para desligar pelo terminal: `powershell -ExecutionPolicy Bypass -File relay\bandeja.ps1 -Parar`.
 
+## Cache em disco e conversão de PDF (no seu PC)
+
+Os capítulos do MangaDash são PDFs de ~12 MB. Em vez de o Render baixar o PDF inteiro por um caminho
+instável, **o relay abre e converte o PDF aqui**, grava cada página em JPEG numa pasta do seu PC e
+manda ao app só a página pedida (~0,5 MB). O que já estiver na pasta sai na hora. Para isso o relay usa
+as bibliotecas do projeto (`npm install` na raiz, uma vez). Sem elas, ele continua só repassando e o
+app converte no próprio servidor, como antes.
+
+- **Onde:** `%LOCALAPPDATA%\MangaleRelay\cache` (fora do OneDrive; nada vai para a nuvem). Menu do ícone: *Abrir pasta do cache*.
+- **Limite:** `CACHE_MAX_GB` (padrão 10). Passando disso, apaga os capítulos menos usados.
+- **Atualização diária:** o relay anota as obras do MangaDash que você abre (`seguindo.json`, na pasta `MangaleRelay`)
+  e, no máximo a cada ~20 h (e 2 min depois de ligar), baixa os próximos `CACHE_AHEAD` capítulos (padrão 5) depois do
+  maior que você abriu, só de obras lidas nos últimos 60 dias. Menu do ícone: *Baixar capítulos novos agora*.
+- **PC desligado:** as páginas guardadas só saem com o relay ligado; sem ele o MangaDash fica indisponível.
+- O relay roda com prioridade baixa para não atrapalhar o PC.
+
 ## 1. Rodar o relay à mão (máquina no Brasil, Node 18+)
 
 ```

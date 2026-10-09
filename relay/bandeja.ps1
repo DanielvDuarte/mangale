@@ -20,6 +20,7 @@ $estado  = Join-Path $dados "estado-$Porta.json"
 $logTun  = Join-Path $dados "tunel-$Porta.log"
 $logRel  = Join-Path $dados "relay-$Porta.log"
 $logApp  = Join-Path $dados "bandeja-$Porta.log"
+$cacheDir = Join-Path $dados "cache"     # onde o relay guarda as páginas já convertidas
 # no uso normal (porta 8787) os valores ficam em relay\valores-render.txt; em testes com outra porta, fora do projeto
 if ($Porta -eq 8787) { $valores = Join-Path $dir "valores-render.txt" } else { $valores = Join-Path $dados "valores-render-$Porta.txt" }
 New-Item -ItemType Directory -Force $dados | Out-Null
@@ -88,6 +89,7 @@ $script:regOkUrl  = ""         # última URL que o Render confirmou
 $script:regOkAt   = $null
 $script:regErro   = ""
 $script:regEnviouEm = [datetime]::MinValue
+$script:cacheTick = 0
 $http = New-Object System.Net.Http.HttpClient
 $http.Timeout = [TimeSpan]::FromSeconds(120)   # o plano grátis do Render pode levar ~1 min para acordar
 
@@ -181,9 +183,12 @@ function Aviso($titulo, $texto) { $notify.ShowBalloonTip(6000, $titulo, $texto, 
 $menu = New-Object System.Windows.Forms.ContextMenuStrip
 $itStatus = $menu.Items.Add("Iniciando..."); $itStatus.Enabled = $false
 $itReg    = $menu.Items.Add("Render: aguardando o túnel..."); $itReg.Enabled = $false
+$itCache  = $menu.Items.Add("Cache: ..."); $itCache.Enabled = $false
 [void]$menu.Items.Add("-")
 $itCopiar    = $menu.Items.Add("Copiar URL do túnel")
 $itRegAgora  = $menu.Items.Add("Avisar o Render agora")
+$itBaixar    = $menu.Items.Add("Baixar capítulos novos agora")
+$itPasta     = $menu.Items.Add("Abrir pasta do cache")
 $itValores   = $menu.Items.Add("Abrir valores para o Render")
 $itRender    = $menu.Items.Add("Abrir painel do Render")
 $itReiniciar = $menu.Items.Add("Reiniciar relay e túnel")
@@ -194,6 +199,13 @@ $notify.ContextMenuStrip = $menu
 $itCopiar.add_Click({ if ($script:url) { [System.Windows.Forms.Clipboard]::SetText($script:url); Aviso "URL copiada" $script:url } else { Aviso "Aguarde" "O túnel ainda está abrindo." } })
 $itRegAgora.add_Click({ if (-not $renderUrl) { Aviso "Sem RENDER_URL" "Coloque RENDER_URL=https://... em relay\.env." } else { $script:regEnviouEm = [datetime]::MinValue; Registrar; Aviso "Avisando o Render" "Enviando a URL atual..." } })
 $itValores.add_Click({ if (Test-Path $valores) { Start-Process notepad.exe $valores } })
+$itPasta.add_Click({ New-Item -ItemType Directory -Force $cacheDir | Out-Null; Start-Process explorer.exe $cacheDir })
+$itBaixar.add_Click({
+  try {
+    Invoke-WebRequest "http://localhost:$Porta/cache/run" -Headers @{ "X-Relay-Key" = $chave } -UseBasicParsing -TimeoutSec 5 | Out-Null
+    Aviso "Cache" "Baixando os capítulos novos das obras que você lê. Pode levar alguns minutos."
+  } catch { Aviso "Cache" "Não consegui falar com o relay: $($_.Exception.Message)" }
+})
 $itRender.add_Click({ Start-Process "https://dashboard.render.com" })
 $notify.add_DoubleClick({ if ($script:url) { [System.Windows.Forms.Clipboard]::SetText($script:url); Aviso "URL do túnel copiada" $script:url } })
 
@@ -249,6 +261,16 @@ $timer.add_Tick({
     elseif ($script:regOkAt -and $script:regOkUrl -eq $script:url) { $rg = "Render: atualizado às " + $script:regOkAt.ToString("HH:mm:ss") }
     elseif ($script:url) { $rg = "Render: avisando..." }
     else { $rg = "Render: aguardando o túnel..." }
+
+    # resumo do cache em disco (a cada ~60 s; é uma consulta local ao relay)
+    $script:cacheTick++
+    if ($ok -and ($script:cacheTick % 15 -eq 1)) {
+      try {
+        $c = Invoke-RestMethod "http://localhost:$Porta/cache/status" -Headers @{ "X-Relay-Key" = $chave } -TimeoutSec 4
+        $gb = [math]::Round($c.mb / 1024, 1)
+        $itCache.Text = "Cache: $gb GB · $($c.capitulos) capítulos · $($c.seguindo.obras) obras" + $(if ($c.seguindo.rodando) { " · baixando..." } else { "" })
+      } catch { }
+    }
 
     $t = "MangáLê Relay - $txt"; if ($t.Length -gt 63) { $t = $t.Substring(0, 63) }
     $notify.Text = $t

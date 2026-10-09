@@ -10,6 +10,7 @@
 import { http, normTitle } from "../lib/config.js";
 import { ttlCache } from "../lib/cache.js";
 import { pdfAvailable, pdfPageCount } from "../lib/pdf.js";
+import { relayPdfInfo } from "../lib/relayPdf.js";
 
 const BASE = "https://mangadash.net";
 
@@ -93,7 +94,8 @@ export const mangadash = {
     const html = await getHtml(`/capitulo/${slug}/${n}`);
     const pdfUrl = html.match(/"pdfUrl":\s*"(https:\/\/leitor\.mangadash\.net\/storage\/[^"]+\.pdf)"/)?.[1];
     if (!pdfUrl) throw new Error("MangaDash: PDF do capítulo não encontrado");
-    const total = await pdfPageCount(pdfUrl);
+    // com relay: ele conta as páginas lá em casa (e guarda em disco); sem ele, abre o PDF aqui
+    const total = (await relayPdfInfo(pdfUrl)) ?? (await pdfPageCount(pdfUrl));
     return Array.from({ length: total }, (_, i) => `/api/pdfpage?url=${encodeURIComponent(pdfUrl)}&p=${i + 1}`);
   },
 };

@@ -145,19 +145,56 @@ function resumePoint(m, pr) {
   return { idx: Math.max(0, best >= 0 ? best : Math.min(pr.chIdx, m.chapters.length - 1)), page: 1 };
 }
 
-async function openReader(chIdx, page) {
+async function openReader(chIdx, page, refresh) {
   const m = state.manga;
   // padrão: rolagem contínua (estilo papiro); a escolha do usuário fica salva
   const mode = (read(MKEY).mode) || "vertical";
   go({ view: "reader", chIdx, page: page || 1, pages: [], loading: true, error: null, mode, uiHidden: false });
   try {
     const ch = m.chapters[chIdx];
-    const { pages } = await api(`/api/chapter/${ch.id}`);
+    const { pages } = await api(`/api/chapter/${ch.id}${refresh ? "?refresh=1" : ""}`);
     setProgress(m.id, chIdx, ch.number, page || 1);
     go({ pages, loading: false });
     if (state.mode !== "vertical") requestAnimationFrame(() => {}); // paged já renderiza na página certa
   } catch (e) { go({ loading: false, error: e.message }); }
 }
+
+/* -------- atualizar / tentar de novo (o app instalado não tem botão de recarregar do navegador) -------- */
+
+// Busca de novo os dados da tela atual (obra, resultados ou páginas do capítulo), ignorando o cache do servidor.
+window.softRefresh = () => {
+  if (state.view === "reader") return openReader(state.chIdx, state.page, true);
+  if (state.view === "detail") return refreshDetail();
+  return doSearch();
+};
+
+// Recarrega o app inteiro: limpa o cache do service worker e baixa a versão mais nova da tela.
+window.reloadApp = async () => {
+  try {
+    const regs = (await navigator.serviceWorker?.getRegistrations?.()) || [];
+    await Promise.all(regs.map((r) => r.update().catch(() => {})));
+    await Promise.all((await caches.keys()).map((k) => caches.delete(k)));
+  } catch { /* segue para o reload mesmo assim */ }
+  location.reload();
+};
+
+// Imagem que não carregou: tenta sozinha 2 vezes; se ainda falhar, vira um botão "tentar de novo".
+const bust = (src, n) => src + (src.includes("?") ? "&" : "?") + "r=" + n;
+window.imgFail = (img) => {
+  const base = img.dataset.src || img.getAttribute("src");
+  img.dataset.src = base;
+  const n = Number(img.dataset.retry || 0);
+  if (n < 2) { img.dataset.retry = n + 1; setTimeout(() => { img.src = bust(base, n + 1); }, 1500 * (n + 1)); return; }
+  const btn = document.createElement("button");
+  btn.className = "img-retry";
+  btn.textContent = "↻ Esta página não carregou — toque para tentar de novo";
+  btn.onclick = (ev) => { ev.stopPropagation(); btn.replaceWith(img); img.dataset.retry = 0; img.src = bust(base, Date.now()); };
+  img.replaceWith(btn);
+};
+
+const retryButtons = () => `<div class="retry-row"><button class="retry-btn" onclick="softRefresh()">↻ Tentar de novo</button><button class="retry-btn" onclick="reloadApp()">Recarregar o app</button></div>`;
+// aparece sozinho depois de uns segundos de espera (CSS), para quando algo está demorando demais
+const slowHint = () => `<div class="slow-hint">Demorando? <button class="retry-btn" onclick="softRefresh()">↻ Tentar de novo</button></div>`;
 
 /* -------- PWA: instalar na área de trabalho / tela inicial -------- */
 let installEvt = null;
@@ -189,6 +226,7 @@ function render() {
   if (state.view === "reader") return renderReader();
   let html = `<div class="topbar">
     <div class="logo"><img class="logo-img" src="/icons/favicon-48.png" alt="">MangáLê</div><div class="spacer"></div>
+    <button class="refresh-top" onclick="softRefresh()" title="Atualizar esta tela" aria-label="Atualizar esta tela">↻</button>
     ${window.MangaSync?.btnHTML() || ""}${installBtnHTML()}
   </div>`;
   html += state.view === "detail" ? renderDetail() : renderLibrary();
@@ -250,8 +288,8 @@ function renderLibrary() {
     const list = favList;
     body = `<div class="grid">${list.length ? list.map(cardHTML).join("") : `<div class="empty">Nenhum favorito ainda ♡<br>Toque no coração em qualquer obra.</div>`}</div>`;
   } else {
-    if (state.error) body += `<div class="err">${esc(state.error)}</div>`;
-    if (state.loading) body += `<div class="grid"><div class="loading">Buscando…</div></div>`;
+    if (state.error) body += `<div class="err">${esc(state.error)}${retryButtons()}</div>`;
+    if (state.loading) body += `<div class="grid"><div class="loading">Buscando…${slowHint()}</div></div>`;
     else if (!state.results.length) body += `<div class="grid"><div class="empty">${state.query ? "Nada encontrado 🔍" : "Busque por um título ou toque em Buscar para ver populares em pt-br."}</div></div>`;
     else {
       const more = state.results.length < state.total
@@ -267,6 +305,7 @@ function renderLibrary() {
     <div class="tabs">${tabs.map(([k, l]) => `<button class="tab ${state.tab === k ? "active" : ""}" onclick="switchTab('${k}')">${l}</button>`).join("")}</div>
     ${state.tab === "buscar" && !state.query ? recentHTML() : ""}
     ${body}
+    <div class="foot"><button class="linkbtn" onclick="reloadApp()">↻ Recarregar o app (baixa a versão mais nova)</button></div>
   </div>`;
 }
 window.submitSearch = (v) => { state.query = v.trim(); doSearch(); };
@@ -278,8 +317,8 @@ window.switchTab = (t) => {
 
 /* -------- detalhe -------- */
 function renderDetail() {
-  if (state.loading) return `<div class="wrap"><button class="back" onclick="go({view:'library'})">‹ Voltar</button><div class="loading">Carregando…</div></div>`;
-  if (state.error) return `<div class="wrap"><button class="back" onclick="go({view:'library'})">‹ Voltar</button><div class="err">${esc(state.error)}</div></div>`;
+  if (state.loading) return `<div class="wrap"><button class="back" onclick="go({view:'library'})">‹ Voltar</button><div class="loading">Carregando…${slowHint()}</div></div>`;
+  if (state.error) return `<div class="wrap"><button class="back" onclick="go({view:'library'})">‹ Voltar</button><div class="err">${esc(state.error)}${retryButtons()}</div></div>`;
   const m = state.manga; const pr = m.chapters.length ? prog(m.id) : null;
   const at = pr ? resumePoint(m, pr) : null; // { idx, page } na lista atual
 
@@ -379,14 +418,15 @@ function renderReader() {
       <div class="s">Cap ${ch.number}${ch.title ? " · " + esc(ch.title) : ""}</div></div>
     <button class="rb-ch" onclick="openReader(${state.chIdx - 1},1)" title="Capítulo anterior" aria-label="Capítulo anterior" ${hasPrev ? "" : "disabled"}>«</button>
     <button class="rb-ch" onclick="openReader(${state.chIdx + 1},1)" title="Próximo capítulo" aria-label="Próximo capítulo" ${hasNext ? "" : "disabled"}>»</button>
+    <button class="rb-ch" onclick="softRefresh()" title="Recarregar este capítulo" aria-label="Recarregar este capítulo">↻</button>
     <button class="mode-btn" onclick="toggleMode()">${state.mode === "vertical" ? "↕ Rolagem" : "⇄ Página"}</button>
   </div>`;
 
-  if (state.loading) { app.innerHTML = `<div class="reader">${topBar}<div class="reader-loading"><div><div class="spinner"></div>Carregando páginas…</div></div></div>`; return; }
-  if (state.error) { app.innerHTML = `<div class="reader">${topBar}<div class="reader-loading"><div class="err">${esc(state.error)}</div></div></div>`; return; }
+  if (state.loading) { app.innerHTML = `<div class="reader">${topBar}<div class="reader-loading"><div><div class="spinner"></div>Carregando páginas…${slowHint()}</div></div></div>`; return; }
+  if (state.error) { app.innerHTML = `<div class="reader">${topBar}<div class="reader-loading"><div class="err">${esc(state.error)}${retryButtons()}</div></div></div>`; return; }
 
   if (state.mode === "vertical") {
-    const imgs = state.pages.map((p) => `<img src="${p}" loading="lazy" alt="">`).join("");
+    const imgs = state.pages.map((p) => `<img src="${p}" data-src="${p}" loading="lazy" alt="" onerror="imgFail(this)">`).join("");
     const next = state.chIdx + 1, hasNext = next < m.chapters.length;
     app.innerHTML = `<div class="reader">${topBar}
       <div class="vertical" id="vs" onclick="toggleUI()" onscroll="onVScroll()">
@@ -408,7 +448,7 @@ function renderReader() {
     <div class="paged">
       <div class="tapzone ${rtl ? "right" : "left"}" onclick="turn(-1)"></div>
       <div class="tapzone ${rtl ? "left" : "right"}" onclick="turn(1)"></div>
-      <div class="page-box" onclick="toggleUI()">${total ? `<img src="${state.pages[p - 1]}" alt="">` : ""}</div>
+      <div class="page-box" onclick="toggleUI()">${total ? `<img src="${state.pages[p - 1]}" data-src="${state.pages[p - 1]}" alt="" onerror="imgFail(this)">` : ""}</div>
     </div>
     <div class="reader-bar bottom ${hide}">
       <div class="page-nav">
