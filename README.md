@@ -57,7 +57,8 @@ carregou; se vier `false`, o MangaDash fica desativado e o resto continua funcio
 num PC com IP brasileiro repassa essas requisições, **converte os PDFs lá** e guarda as páginas em disco
 (só no PC), com atualização diária das obras que você lê. O app descobre a URL do relay sozinho (o relay a
 informa em `POST /api/relay-url`, protegido por `BR_RELAY_KEY`) e, se o relay cair, volta ao acesso direto.
-Veja `relay/README.md`.
+Veja `relay/README.md`. Opcionalmente (variáveis `GDRIVE_*`), os capítulos convertidos também são guardados no
+**seu Google Drive** (`mangale/<categoria>/<obra>/<capítulo>/`) e o servidor lê de lá, sem depender do PC ligado.
 
 ### Cache e limites
 - Cache em memória (busca 10 min, obra/capítulos 15 min, páginas 10 min, imagens até 80 MB);

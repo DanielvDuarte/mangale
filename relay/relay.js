@@ -9,10 +9,24 @@
 
 import http from "node:http";
 import os from "node:os";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { Readable } from "node:stream";
-import { resumo } from "./cache.js";
-import * as pdf from "./pdfcache.js";
-import { carregar, agendar, registrarLeitura, rodada, resumoSeguindo } from "./seguir.js";
+
+// Lê relay/.env (RELAY_KEY, GDRIVE_*...) sem sobrescrever o que já veio do ambiente.
+try {
+  const arq = path.join(path.dirname(fileURLToPath(import.meta.url)), ".env");
+  for (const linha of fs.readFileSync(arq, "utf8").split(/\r?\n/)) {
+    const m = linha.match(/^\s*([A-Z][A-Z0-9_]*)\s*=\s*(.*?)\s*$/);
+    if (m && process.env[m[1]] === undefined) process.env[m[1]] = m[2];
+  }
+} catch { /* sem .env: usa só o ambiente */ }
+
+const { resumo } = await import("./cache.js");
+const pdf = await import("./pdfcache.js");
+const { carregar, agendar, registrarLeitura, rodada, resumoSeguindo } = await import("./seguir.js");
+const driveSync = await import("./drive-sync.js");
 
 const KEY = process.env.RELAY_KEY || "";
 const PORT = Number(process.env.PORT) || 8787;
@@ -34,7 +48,14 @@ async function rotaPdf(u, res) {
   const url = u.searchParams.get("url") || "";
   if (!PDF_PERMITIDO.test(url)) return json(res, 403, { error: "pdf não permitido" });
   try {
-    if (u.pathname === "/pdf/info") return json(res, 200, { pages: await pdf.infoPdf(url) });
+    if (u.pathname === "/pdf/info") {
+      const pages = await pdf.infoPdf(url);
+      // com Drive: se o capítulo já está lá, devolve os ids (o servidor lê direto de lá); senão manda enviar
+      const ck = (u.searchParams.get("ck") || "").match(/^[\w:.-]{1,120}$/)?.[0] || null;
+      const guardado = driveSync.noDrive(url);
+      if (!guardado) driveSync.enfileirar(url, ck);
+      return json(res, 200, { pages, files: guardado?.files || null });
+    }
     const p = parseInt(u.searchParams.get("p"), 10);
     if (!(p >= 1 && p <= 2000)) return json(res, 400, { error: "página inválida" });
     const buf = await pdf.paginaPdf(url, p);
@@ -52,7 +73,7 @@ http.createServer(async (req, res) => {
 
   if (u.pathname === "/pdf/info" || u.pathname === "/pdf/page") return rotaPdf(u, res);
 
-  if (u.pathname === "/cache/status") return json(res, 200, { ...(await resumo()), seguindo: resumoSeguindo(), pdf: pdf.disponivel() });
+  if (u.pathname === "/cache/status") return json(res, 200, { ...(await resumo()), seguindo: resumoSeguindo(), pdf: pdf.disponivel(), drive: driveSync.resumoDrive() });
   if (u.pathname === "/cache/run") { // começa uma rodada agora (em segundo plano)
     rodada("manual").catch((e) => console.error("[cache]", e.message));
     return json(res, 202, { ok: true });
@@ -92,6 +113,7 @@ http.createServer(async (req, res) => {
 }).listen(PORT, async () => {
   console.log(`Relay ouvindo na porta ${PORT}`);
   await carregar();
+  await driveSync.carregarIndice();
   agendar();
-  console.error(`[relay] cache em ${(await resumo()).pasta} | conversor de PDF: ${pdf.disponivel() ? "ok" : "indisponível"}`);
+  console.error(`[relay] cache em ${(await resumo()).pasta} | conversor de PDF: ${pdf.disponivel() ? "ok" : "indisponível"} | Drive: ${driveSync.ativo() ? "ligado" : "desligado"}`);
 });

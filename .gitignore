@@ -7,3 +7,4 @@ dist/
 
 # valores secretos do relay (chave) - nunca enviar
 relay/valores-render.txt
+relay/valores-drive-render.txt

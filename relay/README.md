@@ -55,6 +55,44 @@ app converte no próprio servidor, como antes.
 - **PC desligado:** as páginas guardadas só saem com o relay ligado; sem ele o MangaDash fica indisponível.
 - O relay roda com prioridade baixa para não atrapalhar o PC.
 
+## Google Drive (opcional): capítulos guardados na nuvem, sem depender do PC ligado
+
+Com o Drive ligado, o relay envia cada capítulo convertido para o **seu** Google Drive e o servidor passa a
+ler de lá. Capítulos já guardados abrem **mesmo com o PC desligado** (e sem o trecho instável Render ↔ casa).
+Capítulos novos ainda precisam do PC uma vez, para baixar e converter. Se o Drive falhar, tudo volta a funcionar
+como antes. Estrutura criada no Drive:
+
+```
+mangale/
+  Manhwa/Overgeared/Capitulo_342/p001.jpg ...     (categoria = Mangá, Manhwa ou Manhua; "Outros" se não souber)
+  _indice/<chave>.json                            (manifestos: nº de páginas e ids dos arquivos)
+```
+
+**Privacidade e riscos.** O acesso pedido é só `drive.file`: o app enxerga apenas os arquivos que ele criou, nunca
+o resto do seu Drive. Nunca compartilhe a pasta `mangale`. Guardar capítulos baixados em massa numa conta Google
+contraria os termos do Google; o risco maior é com arquivos compartilhados, mas a conta pode ser limitada. Considere
+uma conta Google só para isso se não quiser arriscar a principal.
+
+**Configurar (uma vez):**
+1. [console.cloud.google.com](https://console.cloud.google.com): crie um projeto e ative a **Google Drive API**.
+2. **Tela de consentimento OAuth**: tipo *Externo* e clique em **Publicar app** (status "Em produção"). Em "Teste",
+   o Google invalida a autorização a cada 7 dias.
+3. **Credenciais → ID do cliente OAuth → App para computador.** Copie o ID e a chave secreta para `relay\.env`:
+
+```
+GDRIVE_CLIENT_ID=...apps.googleusercontent.com
+GDRIVE_CLIENT_SECRET=...
+```
+
+4. Dê duplo clique em `relay\autorizar-drive.bat`: abre o navegador, você entra e permite. Ele grava
+   `GDRIVE_REFRESH_TOKEN` em `relay\.env`. (A sua senha do Google nunca passa pelo programa.)
+5. No **Render → Environment**, crie as mesmas 3 variáveis (`GDRIVE_CLIENT_ID`, `GDRIVE_CLIENT_SECRET`,
+   `GDRIVE_REFRESH_TOKEN`) para o servidor também ler do Drive. Reinicie a bandeja.
+
+Com o Drive ligado, a rotina diária baixa até **50 capítulos** à frente de cada obra (`CACHE_AHEAD`), em lotes de até
+40 por rodada (`CACHE_MAX_POR_RODADA`), continuando na conferência seguinte (a cada 30 min) até acabar.
+O menu do ícone mostra "Drive: N cap." e quantos estão na fila de envio.
+
 ## 1. Rodar o relay à mão (máquina no Brasil, Node 18+)
 
 ```

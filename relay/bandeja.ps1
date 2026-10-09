@@ -268,7 +268,9 @@ $timer.add_Tick({
       try {
         $c = Invoke-RestMethod "http://localhost:$Porta/cache/status" -Headers @{ "X-Relay-Key" = $chave } -TimeoutSec 4
         $gb = [math]::Round($c.mb / 1024, 1)
-        $itCache.Text = "Cache: $gb GB · $($c.capitulos) capítulos · $($c.seguindo.obras) obras" + $(if ($c.seguindo.rodando) { " · baixando..." } else { "" })
+        $dr = ""
+        if ($c.drive -and $c.drive.ativo) { $dr = " · Drive: $($c.drive.noIndice) cap." + $(if ($c.drive.fila -gt 0) { " (enviando $($c.drive.fila))" } else { "" }) }
+        $itCache.Text = "Cache: $gb GB · $($c.capitulos) capítulos · $($c.seguindo.obras) obras" + $(if ($c.seguindo.rodando) { " · baixando..." } else { "" }) + $dr
       } catch { }
     }
 

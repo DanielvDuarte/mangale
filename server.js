@@ -14,6 +14,7 @@ import { timingSafeEqual } from "crypto";
 import { http, RATINGS, relayConfigured, relayKey, setRelayUrl } from "./lib/config.js";
 import { renderPdfPage, pdfAvailable } from "./lib/pdf.js";
 import { relayPdfPage } from "./lib/relayPdf.js";
+import { driveConfigured } from "./lib/drive.js";
 import { md, qs } from "./sources/mangadex.js";
 import { pickChapters, findReferences, refreshManga, sourceForChapter } from "./sources/index.js";
 
@@ -246,6 +247,6 @@ app.post("/api/relay-url", limiter(20), express.json({ limit: "2kb" }), async (r
 });
 
 // `pdf` diz se o conversor de PDF carregou; `relay` diz se há um relay no Brasil configurado (sem ele, fontes em PDF como o MangaDash ficam de fora).
-app.get("/api/health", (_req, res) => res.json({ ok: true, pdf: pdfAvailable(), relay: relayConfigured() }));
+app.get("/api/health", (_req, res) => res.json({ ok: true, pdf: pdfAvailable(), relay: relayConfigured(), drive: driveConfigured() }));
 
 app.listen(PORT, () => console.log(`MangáLê rodando em http://localhost:${PORT}`));
