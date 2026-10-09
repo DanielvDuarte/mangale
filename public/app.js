@@ -8,7 +8,10 @@ let state = {
   view: "library",         // library | detail | reader
   tab: "buscar",           // buscar | favoritos
   query: "",
-  cat: "",                 // categoria: "" (todas) | manga | manhwa | manhua
+  cat: "",                 // tipo: "" (todos) | manga | manhwa | manhua
+  genre: "",               // gênero (id da tag no MangaDex) ou "" = todos
+  adult: false,            // busca +18 (pede confirmação)
+  tags: [],                // gêneros do menu, vindos de /api/tags
   results: [],
   total: 0,                // total de resultados no MangaDex (p/ "carregar mais")
   loadingMore: false,
@@ -90,7 +93,19 @@ function go(patch) { Object.assign(state, patch); render(); }
 // Categorias (menu): filtra a busca pelo idioma original da obra e os favoritos/histórico pelo tipo.
 const CATS = [["", "Todas"], ["manga", "Mangá"], ["manhwa", "Manhwa"], ["manhua", "Manhua"]];
 const CAT_TYPE = { manga: "Mangá", manhwa: "Manhwa", manhua: "Manhua" };
-const catQ = () => (state.cat ? `&cat=${state.cat}` : "");
+const ADULT_KEY = "mangale_adult_ok_v1";
+const catQ = () => (state.cat ? `&cat=${state.cat}` : "") + (state.genre ? `&tag=${state.genre}` : "") + (state.adult ? "&adult=1" : "");
+window.setGenre = (id) => { state.genre = id; state.adult = false; if (state.tab !== "buscar") state.tab = "buscar"; doSearch(); };
+window.setAdult = () => {
+  if (state.adult) { state.adult = false; return doSearch(); }
+  let ok = false; try { ok = localStorage.getItem(ADULT_KEY) === "1"; } catch {}
+  if (!ok) {
+    if (!confirm("Conteúdo adulto (+18): erótico/hentai. Você confirma que tem 18 anos ou mais?")) return;
+    try { localStorage.setItem(ADULT_KEY, "1"); } catch {}
+  }
+  state.adult = true; state.genre = ""; state.tab = "buscar"; doSearch();
+};
+async function loadTags() { try { go({ tags: (await api("/api/tags")).tags || [] }); } catch { /* sem menu de gêneros: o app segue normal */ } }
 const inCat = (type) => !state.cat || type === CAT_TYPE[state.cat];
 window.setCat = (c) => { state.cat = c; if (state.tab === "buscar") doSearch(); else render(); };
 
@@ -380,7 +395,12 @@ function renderLibrary() {
       <input id="q" placeholder="Buscar mangá ou manhwa em português…" onkeydown="if(event.key==='Enter')submitSearch(this.value)">
     </div>` : ""}
     <div class="tabs">${tabs.map(([k, l]) => `<button class="tab ${state.tab === k ? "active" : ""}" onclick="switchTab('${k}')">${l}</button>`).join("")}</div>
-    <div class="tabs cats" role="group" aria-label="Categorias">${CATS.map(([k, l]) => `<button class="tab small ${state.cat === k ? "active" : ""}" onclick="setCat('${k}')">${l}</button>`).join("")}</div>
+    ${state.tags.length ? `<div class="genres" role="group" aria-label="Gêneros">
+      <button class="tab small ${!state.genre && !state.adult ? "active" : ""}" onclick="setGenre('')">Todos os gêneros</button>
+      ${state.tags.map((t) => `<button class="tab small ${state.genre === t.id ? "active" : ""}" onclick="setGenre('${t.id}')">${esc(t.name)}</button>`).join("")}
+      <button class="tab small ${state.adult ? "active" : ""}" onclick="setAdult()" title="Conteúdo adulto">+18</button>
+    </div>` : ""}
+    <div class="tabs cats" role="group" aria-label="Tipo">${CATS.map(([k, l]) => `<button class="tab small ${state.cat === k ? "active" : ""}" onclick="setCat('${k}')">${l}</button>`).join("")}</div>
     ${state.tab === "buscar" && !state.query ? recentHTML() : ""}
     ${body}
     <div class="foot"><button class="linkbtn" onclick="reloadApp()">↻ Recarregar o app (baixa a versão mais nova)</button> · <a class="linkbtn" href="/privacidade" target="_blank" rel="noopener">Privacidade</a></div>
@@ -587,3 +607,4 @@ window.go = go; window.openDetail = openDetail; window.openReader = openReader;
 
 /* início: carrega populares */
 doSearch();
+loadTags();

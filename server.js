@@ -11,7 +11,7 @@ import path from "path";
 import { fileURLToPath } from "url";
 import { ttlCache, byteLru } from "./lib/cache.js";
 import { timingSafeEqual } from "crypto";
-import { http, RATINGS, relayConfigured, relayKey, setRelayUrl } from "./lib/config.js";
+import { http, RATINGS, RATINGS_ADULT, relayConfigured, relayKey, setRelayUrl } from "./lib/config.js";
 import { renderPdfPage, pdfAvailable } from "./lib/pdf.js";
 import { relayPdfPage, relayJson } from "./lib/relayPdf.js";
 import { driveConfigured } from "./lib/drive.js";
@@ -50,6 +50,30 @@ const lastRefresh = new Map(); // id da obra -> quando foi atualizada à força 
 /* ------------------------- helpers ------------------------- */
 
 // categorias do menu -> idiomas originais no MangaDex
+// Gêneros do menu (nome no MangaDex -> rótulo em português). Os ids são buscados no MangaDex e ficam em cache.
+const TAG_PT = {
+  "Isekai": "Isekai", "Action": "Ação", "Adventure": "Aventura", "Fantasy": "Fantasia", "Romance": "Romance",
+  "Comedy": "Comédia", "Drama": "Drama", "Horror": "Terror", "Sci-Fi": "Ficção científica", "Slice of Life": "Cotidiano",
+  "School Life": "Escolar", "Supernatural": "Sobrenatural", "Mystery": "Mistério", "Psychological": "Psicológico",
+  "Thriller": "Suspense", "Tragedy": "Tragédia", "Martial Arts": "Artes marciais", "Sports": "Esportes",
+  "Reincarnation": "Reencarnação", "Villainess": "Vilã", "Magic": "Magia", "Monsters": "Monstros", "Harem": "Harém",
+  "Ecchi": "Ecchi", "Survival": "Sobrevivência", "Post-Apocalyptic": "Pós-apocalíptico", "Video Games": "Games",
+  "Medieval": "Medieval", "Historical": "Histórico", "Cooking": "Culinária", "Music": "Música", "Mecha": "Mecha",
+  "Superhero": "Super-herói", "Time Travel": "Viagem no tempo", "Crime": "Crime", "Military": "Militar",
+  "Boys' Love": "Boys' Love", "Girls' Love": "Girls' Love",
+};
+const tagsCache = ttlCache({ ttlMs: 24 * 3600_000 });
+app.get("/api/tags", async (_req, res) => {
+  try {
+    const tags = await tagsCache.get("tags", async () => {
+      const j = await md("/manga/tag");
+      const byName = new Map((j.data || []).map((t) => [t.attributes?.name?.en, t.id]));
+      return Object.entries(TAG_PT).filter(([en]) => byName.has(en)).map(([en, pt]) => ({ id: byName.get(en), name: pt }));
+    });
+    res.json({ tags });
+  } catch (e) { res.status(502).json({ error: e.message }); }
+});
+
 const CATEGORY_LANGS = { manga: ["ja"], manhwa: ["ko"], manhua: ["zh", "zh-hk"] };
 const TYPE_BY_LANG = { ja: "Mangá", ko: "Manhwa", zh: "Manhua", "zh-hk": "Manhua" };
 function readingMode(lang) {
@@ -111,15 +135,18 @@ app.get("/api/search", async (req, res) => {
     const q = (req.query.q || "").toString().trim().slice(0, 200);
     const offset = Math.min(10_000, Math.max(0, parseInt(req.query.offset, 10) || 0));
     const langs = CATEGORY_LANGS[String(req.query.cat || "").toLowerCase()]; // categoria: manga | manhwa | manhua
-    const out = await searchCache.get(`${q.toLowerCase()}|${offset}|${langs || ""}`, async () => {
+    const tag = ID_RE.test(String(req.query.tag || "")) ? String(req.query.tag) : null; // gênero (id de tag do MangaDex)
+    const adult = req.query.adult === "1";                                               // busca +18 (o app pede confirmação)
+    const out = await searchCache.get(`${q.toLowerCase()}|${offset}|${langs || ""}|${tag || ""}|${adult ? 1 : 0}`, async () => {
       const query = qs({
         title: q || undefined,
         limit: 24,
         offset,
         availableTranslatedLanguage: ["pt-br"],
         originalLanguage: langs,
+        includedTags: tag ? [tag] : undefined,
         includes: ["cover_art"],
-        contentRating: RATINGS,
+        contentRating: adult ? RATINGS_ADULT : RATINGS,
         ...(q ? { "order[relevance]": "desc" } : { "order[followedCount]": "desc" }),
       });
       const j = await md(`/manga?${query}`);

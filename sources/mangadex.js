@@ -1,7 +1,7 @@
 // Fonte: MangaDex (API oficial, pública). É também o catálogo base do MangáLê:
 // os ids de obra do app são ids do MangaDex.
 
-import { http, RATINGS } from "../lib/config.js";
+import { http, RATINGS_FEED } from "../lib/config.js";
 
 const MD = "https://api.mangadex.org";
 
@@ -48,7 +48,7 @@ export const mangadex = {
           "order[chapter]": "asc",
           limit,
           offset,
-          contentRating: RATINGS,
+          contentRating: RATINGS_FEED,
           includes: ["scanlation_group"],
         })}`
       );

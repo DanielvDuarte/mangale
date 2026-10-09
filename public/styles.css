@@ -184,3 +184,7 @@ a{color:var(--accent)}
 .tabs.cats{margin-top:-8px;gap:6px}
 .tab.small{padding:5px 12px;font-size:13px}
 .via{opacity:.75}
+
+/* gêneros: fileira rolável, sem quebrar linha */
+.genres{display:flex;gap:6px;overflow-x:auto;padding:2px 0 10px;margin-bottom:6px;scrollbar-width:thin}
+.genres .tab{flex:0 0 auto;white-space:nowrap}
