@@ -22,7 +22,7 @@ const PORT = process.env.PORT || 3000;
 
 const app = express();
 app.set("trust proxy", 1); // atrás do proxy do Render/HF: o IP real do visitante vem no X-Forwarded-For
-app.use(express.static(path.join(__dirname, "public")));
+app.use(express.static(path.join(__dirname, "public"), { extensions: ["html"] })); // "/privacidade" abre privacidade.html
 
 /* ------------------------- limites e cache ------------------------- */
 

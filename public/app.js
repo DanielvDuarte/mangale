@@ -305,7 +305,7 @@ function renderLibrary() {
     <div class="tabs">${tabs.map(([k, l]) => `<button class="tab ${state.tab === k ? "active" : ""}" onclick="switchTab('${k}')">${l}</button>`).join("")}</div>
     ${state.tab === "buscar" && !state.query ? recentHTML() : ""}
     ${body}
-    <div class="foot"><button class="linkbtn" onclick="reloadApp()">↻ Recarregar o app (baixa a versão mais nova)</button></div>
+    <div class="foot"><button class="linkbtn" onclick="reloadApp()">↻ Recarregar o app (baixa a versão mais nova)</button> · <a class="linkbtn" href="/privacidade" target="_blank" rel="noopener">Privacidade</a></div>
   </div>`;
 }
 window.submitSearch = (v) => { state.query = v.trim(); doSearch(); };
