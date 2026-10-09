@@ -10,7 +10,8 @@ import rateLimit from "express-rate-limit";
 import path from "path";
 import { fileURLToPath } from "url";
 import { ttlCache, byteLru } from "./lib/cache.js";
-import { http, RATINGS } from "./lib/config.js";
+import { timingSafeEqual } from "crypto";
+import { http, RATINGS, relayConfigured, relayKey, setRelayUrl } from "./lib/config.js";
 import { renderPdfPage, pdfAvailable } from "./lib/pdf.js";
 import { md, qs } from "./sources/mangadex.js";
 import { pickChapters, findReferences, refreshManga, sourceForChapter } from "./sources/index.js";
@@ -217,7 +218,31 @@ app.get("/api/pdfpage", async (req, res) => {
   }
 });
 
-// `pdf` diz se o conversor de PDF carregou (sem ele, fontes em PDF como o MangaDash ficam de fora).
-app.get("/api/health", (_req, res) => res.json({ ok: true, pdf: pdfAvailable() }));
+// O relay (no PC de casa) avisa aqui a URL atual do túnel, a cada minuto. Assim a URL rápida do Cloudflare,
+// que muda a cada início, não precisa ser copiada para o painel do Render. Protegido pela mesma chave
+// do relay (BR_RELAY_KEY); só aceita https em hosts de túnel conhecidos e só se o relay responder "ok".
+const RELAY_HOSTS = (process.env.BR_RELAY_HOSTS || "trycloudflare.com,ts.net").split(",").map((s) => s.trim()).filter(Boolean);
+app.post("/api/relay-url", limiter(20), express.json({ limit: "2kb" }), async (req, res) => {
+  const key = relayKey(), sent = String(req.get("x-relay-key") || "");
+  const a = Buffer.from(sent), b = Buffer.from(key);
+  if (!key || a.length !== b.length || !timingSafeEqual(a, b)) return res.status(401).json({ error: "chave inválida" });
+
+  let u;
+  try { u = new URL(req.body?.url); } catch { return res.status(400).json({ error: "url inválida" }); }
+  if (u.protocol !== "https:" || !RELAY_HOSTS.some((h) => u.hostname === h || u.hostname.endsWith(`.${h}`))) {
+    return res.status(400).json({ error: "host não permitido" });
+  }
+  try { // só adota a URL se o relay realmente responder nela
+    const r = await fetch(`${u.origin}/health`, { signal: AbortSignal.timeout(8000) });
+    if ((await r.text()).trim() !== "ok") throw new Error("resposta inesperada");
+  } catch (e) { return res.status(502).json({ error: `o relay não respondeu em ${u.host}: ${e.message}` }); }
+
+  setRelayUrl(u.origin);
+  console.log(`[relay] URL do relay atualizada: ${u.host}`);
+  res.json({ ok: true });
+});
+
+// `pdf` diz se o conversor de PDF carregou; `relay` diz se há um relay no Brasil configurado (sem ele, fontes em PDF como o MangaDash ficam de fora).
+app.get("/api/health", (_req, res) => res.json({ ok: true, pdf: pdfAvailable(), relay: relayConfigured() }));
 
 app.listen(PORT, () => console.log(`MangáLê rodando em http://localhost:${PORT}`));

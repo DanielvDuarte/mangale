@@ -1,4 +1,4 @@
-# Inicia o relay lendo a chave de relay/.env (arquivo ignorado pelo Git, com a linha RELAY_KEY=...).
+﻿# Inicia o relay lendo a chave de relay/.env (arquivo ignorado pelo Git, com a linha RELAY_KEY=...).
 # Uso (PowerShell):  .\relay\iniciar.ps1
 $dir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $envFile = Join-Path $dir ".env"

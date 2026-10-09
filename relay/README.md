@@ -10,7 +10,12 @@ aceita os sites `mangadash.net` e `taiyo.moe`.
 ícone ao lado do relógio (botão direito: copiar a URL do túnel, abrir os valores do Render,
 reiniciar, sair). Se um dos dois cair, ele reabre sozinho.
 
-1. Crie `relay\.env` com uma linha `RELAY_KEY=<senha de 16+ caracteres>` (o Git ignora este arquivo).
+1. Crie `relay\.env` (o Git ignora este arquivo) com duas linhas:
+
+```
+RELAY_KEY=<senha de 16+ caracteres>
+RENDER_URL=https://seu-app.onrender.com
+```
 2. Instale o túnel uma vez: `winget install Cloudflare.cloudflared`.
 3. Crie o atalho na área de trabalho (ajuste o caminho do projeto):
 
@@ -22,9 +27,15 @@ $l.Arguments = "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$
 $l.WorkingDirectory = "$p\relay"; $l.IconLocation = "$p\relay\mangale.ico"; $l.WindowStyle = 7; $l.Save()
 ```
 
-4. A cada início o túnel ganha uma **URL nova** (modo rápido). O programa grava a URL e a chave em
-   `relay\valores-render.txt` (fora do Git) e avisa quando a URL mudou: aí atualize `BR_RELAY_URL` no Render.
-   Para uma URL fixa, use um túnel nomeado do Cloudflare ou o Tailscale Funnel.
+4. **A URL do túnel é avisada ao Render sozinha.** A cada início o túnel rápido ganha uma URL nova, e o
+   programa a envia ao app (`POST /api/relay-url`, protegido pela `BR_RELAY_KEY`) assim que ela aparece e
+   depois a cada minuto (o Render esquece ao reiniciar ou dormir). No painel do Render basta existir a
+   `BR_RELAY_KEY` (uma vez); `BR_RELAY_URL` passa a ser opcional. O app só aceita URLs `https` de
+   `trycloudflare.com`/`ts.net` (ou o que estiver em `BR_RELAY_HOSTS`) e só se o relay responder `ok`.
+   O menu do ícone mostra "Render: atualizado às HH:MM:SS" (ou o erro). Se não houver `RENDER_URL`, o
+   modo é manual: a URL e a chave ficam em `relay\valores-render.txt` (fora do Git).
+   Se o relay/PC ficar fora do ar, o app volta ao acesso direto (o Taiyō continua funcionando).
+   Erros da bandeja ficam em `%LOCALAPPDATA%\MangaleRelay\bandeja-8787.log`.
 
 Para desligar pelo terminal: `powershell -ExecutionPolicy Bypass -File relay\bandeja.ps1 -Parar`.
 
