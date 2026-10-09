@@ -27,7 +27,8 @@ async function getHtml(path) {
 
 // A página da obra é grande (~500 KB) e serve tanto para contar quanto para listar: baixa 1 vez.
 const mangaPages = ttlCache({ ttlMs: 5 * 60_000, max: 50 });
-const mangaHtml = (slug) => mangaPages.get(slug, () => getHtml(`/manga/${slug}`));
+// Sem "stale": se o site falhar, quem chama escolhe entre a lista do Drive (só o que dá para ler) e a cópia antiga.
+const mangaHtml = (slug) => mangaPages.get(slug, () => getHtml(`/manga/${slug}`), { stale: false });
 
 // Devolve [{ n: "342", date: "2026-10-02" | null }] em ordem crescente.
 function parseChapters(html, slug) {
@@ -103,6 +104,9 @@ export const mangadash = {
       if (obra?.capitulos?.length) {
         return obra.capitulos.map((c) => ({ id: `mangadash:${slug}:${c.number}`, number: c.number, title: "", pages: 0, group: "", date: c.date || null }));
       }
+      // sem Drive para esta obra: melhor a lista antiga do que nada
+      const velho = mangaPages.peek(slug);
+      if (velho) return parseChapters(velho, slug).map(({ n, date }) => ({ id: `mangadash:${slug}:${n}`, number: n, title: "", pages: 0, group: "", date }));
       throw e;
     }
   },
