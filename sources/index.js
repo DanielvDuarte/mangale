@@ -46,11 +46,15 @@ function latestOf(chapters) {
   return best;
 }
 
-// Junta as listas: cada capítulo vem da primeira fonte (por prioridade) que o tem.
+// Junta as listas. A fonte com MAIS capítulos vira a principal (em empate, a de maior prioridade) e as outras
+// só entram onde ela não tem o número. Assim a leitura fica quase toda numa fonte só, em vez de alternar
+// entre fontes a cada capítulo (o que dava a impressão de capítulos pulados quando a numeração difere).
 function combine(loaded) {
   const byNum = new Map();
   const used = new Map(loaded.map((c) => [c.source.id, 0]));
-  for (const c of loaded) {
+  const order = Object.keys(SOURCES);
+  const ranked = [...loaded].sort((a, b) => b.chapters.length - a.chapters.length || order.indexOf(a.source.id) - order.indexOf(b.source.id));
+  for (const c of ranked) {
     for (const ch of c.chapters) {
       const k = numKey(ch.number);
       if (byNum.has(k)) continue;
@@ -66,7 +70,20 @@ function combine(loaded) {
   return { chapters, used };
 }
 
-// Devolve { chapters, source, sources, latest }.
+// Capítulos inteiros que faltam no meio da lista (ex.: tem 11 e 14, faltam 12 e 13), em todas as fontes.
+// Só olha números inteiros; decimais ("10.5") são extras e não contam como buraco.
+function findGaps(chapters) {
+  const ints = new Set();
+  for (const c of chapters) { const n = Number(c.number); if (c.number !== "—" && Number.isInteger(n) && n >= 0) ints.add(n); }
+  if (ints.size < 2) return { count: 0, sample: [] };
+  const lo = Math.min(...ints), hi = Math.max(...ints);
+  if (hi - lo > 5000) return { count: 0, sample: [] };
+  const missing = [];
+  for (let n = lo; n <= hi; n++) if (!ints.has(n)) missing.push(n);
+  return { count: missing.length, sample: missing.slice(0, 12) };
+}
+
+// Devolve { chapters, source, sources, latest, gaps }.
 //  - sem `force`: capítulos combinados de todas as fontes;
 //  - `force` (id de uma fonte): só os capítulos dela.
 export async function pickChapters({ mangaId, titles, force }) {
@@ -87,7 +104,7 @@ export async function pickChapters({ mangaId, titles, force }) {
   if (!loaded.length) {
     // nenhuma fonte tem capítulos: devolve vazio, mas ainda mostra quais fontes responderam
     const sources = candidates.sort(byPriority).map((c) => ({ id: c.source.id, name: c.source.name, count: 0, latest: null, latestDate: null, used: 0, ref: c.ref, offline: !!c.offline }));
-    return { chapters: [], source: { id: "merged", name: "Todas as fontes" }, sources, latest: null };
+    return { chapters: [], source: { id: "merged", name: "Todas as fontes" }, sources, latest: null, gaps: { count: 0, sample: [] } };
   }
 
   const { chapters: mergedChapters, used } = combine(loaded);
@@ -113,6 +130,7 @@ export async function pickChapters({ mangaId, titles, force }) {
     source: forced ? { id: forced.source.id, name: forced.source.name } : { id: "merged", name: "Todas as fontes" },
     sources,
     latest: top ? { number: top.number, date: top.date, source: SOURCES[topSource]?.name || null } : null,
+    gaps: findGaps(chapters),
   };
 }
 

@@ -8,6 +8,7 @@ let state = {
   view: "library",         // library | detail | reader
   tab: "buscar",           // buscar | favoritos
   query: "",
+  cat: "",                 // categoria: "" (todas) | manga | manhwa | manhua
   results: [],
   total: 0,                // total de resultados no MangaDex (p/ "carregar mais")
   loadingMore: false,
@@ -86,10 +87,17 @@ async function api(path, tries = 4) {
 /* -------- navegação -------- */
 function go(patch) { Object.assign(state, patch); render(); }
 
+// Categorias (menu): filtra a busca pelo idioma original da obra e os favoritos/histórico pelo tipo.
+const CATS = [["", "Todas"], ["manga", "Mangá"], ["manhwa", "Manhwa"], ["manhua", "Manhua"]];
+const CAT_TYPE = { manga: "Mangá", manhwa: "Manhwa", manhua: "Manhua" };
+const catQ = () => (state.cat ? `&cat=${state.cat}` : "");
+const inCat = (type) => !state.cat || type === CAT_TYPE[state.cat];
+window.setCat = (c) => { state.cat = c; if (state.tab === "buscar") doSearch(); else render(); };
+
 async function doSearch() {
   go({ loading: true, error: null, results: [], total: 0 });
   try {
-    const { results, total } = await api(`/api/search?q=${encodeURIComponent(state.query)}`);
+    const { results, total } = await api(`/api/search?q=${encodeURIComponent(state.query)}${catQ()}`);
     go({ results, total, loading: false });
   } catch (e) { go({ loading: false, error: e.message }); }
 }
@@ -98,7 +106,7 @@ async function loadMore() {
   if (state.loadingMore) return;
   state.loadingMore = true; render();
   try {
-    const { results, total } = await api(`/api/search?q=${encodeURIComponent(state.query)}&offset=${state.results.length}`);
+    const { results, total } = await api(`/api/search?q=${encodeURIComponent(state.query)}&offset=${state.results.length}${catQ()}`);
     const seen = new Set(state.results.map((m) => m.id));
     go({ results: [...state.results, ...results.filter((m) => !seen.has(m.id))], total, loadingMore: false });
   } catch (e) { go({ loadingMore: false, error: e.message }); }
@@ -328,7 +336,7 @@ window.favCard = (id) => {
 /* -------- continuar lendo (obras já abertas) -------- */
 function recentHTML() {
   const list = Object.entries(live(progress))
-    .filter(([, p]) => p.titlePt)
+    .filter(([, p]) => p.titlePt && inCat(p.type))
     .sort((a, b) => b[1].ts - a[1].ts)
     .slice(0, 20);
   if (!list.length) return "";
@@ -354,8 +362,8 @@ function renderLibrary() {
   let body = "";
 
   if (state.tab === "favoritos") {
-    const list = favList;
-    body = `<div class="grid">${list.length ? list.map(cardHTML).join("") : `<div class="empty">Nenhum favorito ainda ♡<br>Toque no coração em qualquer obra.</div>`}</div>`;
+    const list = favList.filter((f) => inCat(f.type));
+    body = `<div class="grid">${list.length ? list.map(cardHTML).join("") : favList.length ? `<div class="empty">Nenhum favorito nesta categoria.</div>` : `<div class="empty">Nenhum favorito ainda ♡<br>Toque no coração em qualquer obra.</div>`}</div>`;
   } else {
     if (state.error) body += `<div class="err">${esc(state.error)}${retryButtons()}</div>`;
     if (state.loading) body += `<div class="grid"><div class="loading">Buscando…${slowHint()}</div></div>`;
@@ -372,6 +380,7 @@ function renderLibrary() {
       <input id="q" placeholder="Buscar mangá ou manhwa em português…" onkeydown="if(event.key==='Enter')submitSearch(this.value)">
     </div>` : ""}
     <div class="tabs">${tabs.map(([k, l]) => `<button class="tab ${state.tab === k ? "active" : ""}" onclick="switchTab('${k}')">${l}</button>`).join("")}</div>
+    <div class="tabs cats" role="group" aria-label="Categorias">${CATS.map(([k, l]) => `<button class="tab small ${state.cat === k ? "active" : ""}" onclick="setCat('${k}')">${l}</button>`).join("")}</div>
     ${state.tab === "buscar" && !state.query ? recentHTML() : ""}
     ${body}
     <div class="foot"><button class="linkbtn" onclick="reloadApp()">↻ Recarregar o app (baixa a versão mais nova)</button> · <a class="linkbtn" href="/privacidade" target="_blank" rel="noopener">Privacidade</a></div>
@@ -433,7 +442,8 @@ function renderDetail() {
         return `<div class="ref ${ahead ? "warn" : "ok"}">${ahead ? "⚠ " : "✓ "}${esc(r.name)} (referência): até o <b>Cap ${esc(String(r.latest ?? "?"))}</b>${r.latestDate ? ` · ${fmtDate(r.latestDate)}` : ""}
           — ${ahead ? "está à frente de nós" : "estamos em dia"} <a href="${esc(r.url)}" target="_blank" rel="noopener noreferrer">abrir ↗</a></div>`;
       }).join("")}
-      <div class="muted" style="margin-top:8px">Lista: <b>${esc(m.source.name)}</b>${forced ? " (escolhida)" : m.sources.length > 1 ? " — junta o melhor de cada fonte" : ""}${m.sources.some((s) => latestNum != null && s.latest != null && Number(s.latest) < latestNum) ? " · ⚠ = fonte atrás das demais" : ""}</div>
+      ${m.gaps && m.gaps.count ? `<div class="ref warn">⚠ Faltam ${m.gaps.count} capítulo${m.gaps.count > 1 ? "s" : ""} no meio da lista em todas as fontes (ex.: ${m.gaps.sample.join(", ")}${m.gaps.count > m.gaps.sample.length ? "…" : ""}). Se a numeração parecer trocada, escolha uma fonte só nas abas abaixo.</div>` : ""}
+      <div class="muted" style="margin-top:8px">Lista: <b>${esc(m.source.name)}</b>${forced ? " (escolhida)" : m.sources.length > 1 ? " — usa a fonte mais completa e completa os buracos com as outras" : ""}${m.sources.some((s) => latestNum != null && s.latest != null && Number(s.latest) < latestNum) ? " · ⚠ = fonte atrás das demais" : ""}</div>
       ${m.sources.length ? `<div class="tabs" style="margin:6px 0 0">${m.sources.length > 1 ? `<button class="tab ${m.source.id === "merged" ? "active" : ""}" onclick="setSource('')">Combinadas</button>` : ""}${m.sources.map((s) =>
         `<button class="tab ${s.id === m.source.id ? "active" : ""}" onclick="setSource('${s.id}')" title="${s.count} capítulos${s.latestDate ? ` · último em ${fmtDate(s.latestDate)}` : ""}">${esc(s.name)} · até ${s.latest ?? "—"}${latestNum != null && s.latest != null && Number(s.latest) < latestNum ? " ⚠" : ""}</button>`).join("")}</div>` : ""}
     </div>` : "";
@@ -485,7 +495,7 @@ function renderReader() {
     <button class="rb-back" onclick="go({view:'detail'})" title="Voltar à obra">‹</button>
     <button class="rb-logo" onclick="go({view:'library'})" title="Menu principal"><img src="/icons/favicon-48.png" alt="MangáLê"></button>
     <div class="rb-title"><div class="t">${esc(m.titlePt)}</div>
-      <div class="s">Cap ${ch.number}${ch.title ? " · " + esc(ch.title) : ""}</div></div>
+      <div class="s">Cap ${ch.number}${ch.title ? " · " + esc(ch.title) : ""}${m.source.id === "merged" && srcName(m, ch.source) ? ` · <span class="via">${esc(srcName(m, ch.source))}</span>` : ""}</div></div>
     <button class="rb-ch" onclick="openReader(${state.chIdx - 1},1)" title="Capítulo anterior" aria-label="Capítulo anterior" ${hasPrev ? "" : "disabled"}>«</button>
     <button class="rb-ch" onclick="openReader(${state.chIdx + 1},1)" title="Próximo capítulo" aria-label="Próximo capítulo" ${hasNext ? "" : "disabled"}>»</button>
     <button class="rb-ch" onclick="softRefresh()" title="Recarregar este capítulo" aria-label="Recarregar este capítulo">↻</button>

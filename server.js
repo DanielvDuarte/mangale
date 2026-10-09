@@ -49,6 +49,8 @@ const lastRefresh = new Map(); // id da obra -> quando foi atualizada à força 
 
 /* ------------------------- helpers ------------------------- */
 
+// categorias do menu -> idiomas originais no MangaDex
+const CATEGORY_LANGS = { manga: ["ja"], manhwa: ["ko"], manhua: ["zh", "zh-hk"] };
 const TYPE_BY_LANG = { ja: "Mangá", ko: "Manhwa", zh: "Manhua", "zh-hk": "Manhua" };
 function readingMode(lang) {
   if (lang === "ja") return "paged-rtl";        // mangá: página a página, direita→esquerda
@@ -108,12 +110,14 @@ app.get("/api/search", async (req, res) => {
   try {
     const q = (req.query.q || "").toString().trim().slice(0, 200);
     const offset = Math.min(10_000, Math.max(0, parseInt(req.query.offset, 10) || 0));
-    const out = await searchCache.get(`${q.toLowerCase()}|${offset}`, async () => {
+    const langs = CATEGORY_LANGS[String(req.query.cat || "").toLowerCase()]; // categoria: manga | manhwa | manhua
+    const out = await searchCache.get(`${q.toLowerCase()}|${offset}|${langs || ""}`, async () => {
       const query = qs({
         title: q || undefined,
         limit: 24,
         offset,
         availableTranslatedLanguage: ["pt-br"],
+        originalLanguage: langs,
         includes: ["cover_art"],
         contentRating: RATINGS,
         ...(q ? { "order[relevance]": "desc" } : { "order[followedCount]": "desc" }),
@@ -156,6 +160,7 @@ app.get("/api/manga/:id", async (req, res) => {
     manga.source = picked.source;
     manga.sources = picked.sources;
     manga.latest = picked.latest;
+    manga.gaps = picked.gaps;
     manga.references = references; // sites só para comparar atualização
 
     // Estado do Drive para esta obra (botão "Guardar tudo no Drive"): quantos capítulos do MangaDash já estão lá
