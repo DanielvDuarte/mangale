@@ -11,8 +11,9 @@ import { http, normTitle } from "../lib/config.js";
 import { ttlCache } from "../lib/cache.js";
 import { pdfAvailable, pdfPageCount } from "../lib/pdf.js";
 import { relayPdfInfo, manifestoDoDrive } from "../lib/relayPdf.js";
+import { aprenderTitulo, slugPorTitulos, obraDoDrive } from "../lib/driveCatalog.js";
 
-const BASE = "https://mangadash.net";
+const BASE = process.env.MANGADASH_URL || "https://mangadash.net"; // MANGADASH_URL: só para testes
 
 const decode = (s) => s
   .replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">")
@@ -66,26 +67,44 @@ export const mangadash = {
     if (!pdfAvailable()) return null; // sem conversor de PDF não dá para ler os capítulos
     const wanted = new Set(titles.map(normTitle).filter((t) => t.length >= 3));
 
-    for (const q of titles.slice(0, 3)) {
-      const hits = parseSearch(await getHtml(`/search?q=${encodeURIComponent(q)}`));
-      const hit = hits.find((h) => wanted.has(normTitle(h.title)));
-      if (hit) {
-        const count = parseChapters(await mangaHtml(hit.slug), hit.slug).length;
-        return { ref: hit.slug, count };
+    try {
+      for (const q of titles.slice(0, 3)) {
+        const hits = parseSearch(await getHtml(`/search?q=${encodeURIComponent(q)}`));
+        const hit = hits.find((h) => wanted.has(normTitle(h.title)));
+        if (hit) {
+          const count = parseChapters(await mangaHtml(hit.slug), hit.slug).length;
+          aprenderTitulo(normTitle(hit.title), hit.slug); // guarda no Drive, para achar a obra mesmo sem o site
+          return { ref: hit.slug, count };
+        }
       }
+      return null;
+    } catch (e) {
+      // sem acesso ao MangaDash (site fora do ar, relay/PC desligado): usa o que já está guardado no Drive
+      const slug = await slugPorTitulos(wanted);
+      const obra = slug && (await obraDoDrive(slug));
+      if (obra?.capitulos?.length) return { ref: slug, count: obra.capitulos.length };
+      throw e;
     }
-    return null;
   },
 
   async chapters(slug) {
-    return parseChapters(await mangaHtml(slug), slug).map(({ n, date }) => ({
-      id: `mangadash:${slug}:${n}`,
-      number: n,
-      title: "",
-      pages: 0, // a quantidade real só se sabe ao abrir o PDF
-      group: "",
-      date,
-    }));
+    try {
+      return parseChapters(await mangaHtml(slug), slug).map(({ n, date }) => ({
+        id: `mangadash:${slug}:${n}`,
+        number: n,
+        title: "",
+        pages: 0, // a quantidade real só se sabe ao abrir o PDF
+        group: "",
+        date,
+      }));
+    } catch (e) {
+      // sem o site: lista só os capítulos que já estão no Drive (os únicos que dá para ler agora)
+      const obra = await obraDoDrive(slug);
+      if (obra?.capitulos?.length) {
+        return obra.capitulos.map((c) => ({ id: `mangadash:${slug}:${c.number}`, number: c.number, title: "", pages: 0, group: "", date: c.date || null }));
+      }
+      throw e;
+    }
   },
 
   // id do capítulo = "mangadash:<slug>:<n>". Devolve URLs de imagem geradas do PDF.

@@ -54,6 +54,7 @@ async function rotaPdf(u, res) {
       const ck = (u.searchParams.get("ck") || "").match(/^[\w:.-]{1,120}$/)?.[0] || null;
       const guardado = driveSync.noDrive(url);
       if (!guardado) driveSync.enfileirar(url, ck);
+      else driveSync.garantirNaObra(ck); // já está no Drive: garante que também conste na lista da obra
       return json(res, 200, { pages, files: guardado?.files || null });
     }
     const p = parseInt(u.searchParams.get("p"), 10);
@@ -114,6 +115,7 @@ http.createServer(async (req, res) => {
   console.log(`Relay ouvindo na porta ${PORT}`);
   await carregar();
   await driveSync.carregarIndice();
+  driveSync.reconciliarObras();
   agendar();
   console.error(`[relay] cache em ${(await resumo()).pasta} | conversor de PDF: ${pdf.disponivel() ? "ok" : "indisponível"} | Drive: ${driveSync.ativo() ? "ligado" : "desligado"}`);
 });

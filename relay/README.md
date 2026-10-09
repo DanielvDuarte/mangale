@@ -65,8 +65,14 @@ como antes. Estrutura criada no Drive:
 ```
 mangale/
   Manhwa/Overgeared/Capitulo_342/p001.jpg ...     (categoria = Mangá, Manhwa ou Manhua; "Outros" se não souber)
-  _indice/<chave>.json                            (manifestos: nº de páginas e ids dos arquivos)
+  _indice/<chave>.json                            (manifestos: nº de páginas e ids dos arquivos de cada capítulo)
+  _indice/obra__<obra>.json                       (lista dos capítulos já guardados de cada obra, escrita pelo relay)
+  _indice/catalogo.json                           (título -> obra do MangaDash, aprendido pelo servidor)
 ```
+
+**Com o PC desligado ou o MangaDash fora do ar:** o servidor acha a obra pelo `catalogo.json` e lista os capítulos pelo
+`obra__<obra>.json`, então você vê e lê tudo o que **já foi guardado**. Capítulos ainda não guardados não aparecem (não
+dá para lê-los sem o PC) e voltam à lista quando o relay estiver ligado de novo (o botão ↻ Atualizar força a conferência).
 
 **Privacidade e riscos.** O acesso pedido é só `drive.file`: o app enxerga apenas os arquivos que ele criou, nunca
 o resto do seu Drive. Nunca compartilhe a pasta `mangale`. Guardar capítulos baixados em massa numa conta Google

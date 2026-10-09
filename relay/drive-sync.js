@@ -9,6 +9,7 @@ import { DADOS_DIR, lerPagina } from "./cache.js";
 import { baixarCapitulo, infoPdf } from "./pdfcache.js";
 import { categoriaDe, nomeBonito } from "./obras.js";
 import * as drive from "../lib/drive.js";
+import { mangadash } from "../sources/mangadash.js";
 
 const ARQUIVO = path.join(DADOS_DIR, "drive-index.json");
 const PARALELO = 3;      // páginas enviadas ao mesmo tempo
@@ -32,7 +33,48 @@ const fila = [];
 const naFila = new Set();
 let trabalhando = false;
 const stats = { enviados: 0, falhas: 0 };
-export const resumoDrive = () => ({ ativo: ativo(), fila: fila.length + (trabalhando ? 1 : 0), capitulosEnviados: stats.enviados, falhas: stats.falhas, noIndice: Object.values(indice).filter((e) => e.done).length });
+export const resumoDrive = () => ({
+  ativo: ativo(), fila: fila.length + (trabalhando ? 1 : 0), capitulosEnviados: stats.enviados, falhas: stats.falhas,
+  noIndice: Object.entries(indice).filter(([k, e]) => k !== "__obras" && e.done).length,
+});
+
+/* ---- lista de capítulos guardados, por obra (mangale/_indice/obra__<slug>.json) ----
+   Com ela o servidor consegue LISTAR os capítulos já guardados mesmo sem acesso ao MangaDash. */
+const CK = /^mangadash:([a-z0-9-]+):(\d+(?:\.\d+)?)$/i;
+
+async function registrarNaObra(ck) {
+  const m = String(ck || "").match(CK);
+  if (!m) return;
+  const slug = m[1].toLowerCase(), n = m[2];
+  const obras = (indice.__obras ||= {});
+  const obra = (obras[slug] ||= {});
+  let data = obra[n] ?? null;
+  if (data === null) { // a data vem da lista do site (pode falhar: segue sem data)
+    try { data = (await mangadash.chapters(slug)).find((c) => c.number === n)?.date ?? null; } catch { /* sem data */ }
+  }
+  const novo = !(n in obra) || obra[n] !== data;
+  obra[n] = data;
+  if (!novo) return;
+  const capitulos = Object.entries(obra).map(([number, date]) => ({ number, date })).sort((a, b) => Number(a.number) - Number(b.number));
+  await drive.gravarManifesto(`obra__${slug}`, { slug, capitulos, ts: Date.now() });
+  salvar();
+}
+
+// Capítulos que já estavam no Drive antes desta função existir, ou que o servidor pediu de novo: garante a lista.
+export function garantirNaObra(ck) {
+  const m = String(ck || "").match(CK);
+  if (!ativo() || !m || (indice.__obras?.[m[1].toLowerCase()] && m[2] in indice.__obras[m[1].toLowerCase()])) return;
+  if (naFila.has(`obra:${ck}`)) return;
+  naFila.add(`obra:${ck}`);
+  fila.push({ tipo: "obra", ck, tentativas: 0 });
+  trabalhar();
+}
+
+// ao ligar: refaz a lista de obras a partir dos capítulos que o índice local já sabe estarem no Drive
+export function reconciliarObras() {
+  if (!ativo()) return;
+  for (const [k, e] of Object.entries(indice)) if (k !== "__obras" && e.done && e.ck) garantirNaObra(e.ck);
+}
 
 // pdfUrl: https://leitor.mangadash.net/storage/mangas/<obra>/Capitulo_342.pdf
 function nomesDoPdf(pdfUrl) {
@@ -71,6 +113,7 @@ async function enviarCapitulo({ pdfUrl, ck }) {
   await drive.gravarManifesto(k, manifesto);          // por PDF (o servidor acha pelo endereço do PDF)
   if (ck) await drive.gravarManifesto(ck, manifesto); // por capítulo (o servidor acha sem falar com o MangaDash)
   e.done = true; salvar();
+  if (ck) await registrarNaObra(ck).catch((err) => console.error("[drive] lista da obra:", err.message)); // sem isso o capítulo existe, mas não aparece na lista
 }
 
 async function trabalhar() {
@@ -80,15 +123,21 @@ async function trabalhar() {
     while (fila.length) {
       const item = fila.shift();
       try {
+        if (item.tipo === "obra") { // só atualizar a lista de capítulos da obra
+          await registrarNaObra(item.ck);
+          naFila.delete(`obra:${item.ck}`);
+          continue;
+        }
         await enviarCapitulo(item);
         stats.enviados++;
         console.error(`[drive] enviado: ${nomesDoPdf(item.pdfUrl).obraDir}/${nomesDoPdf(item.pdfUrl).capitulo}`);
         naFila.delete(item.pdfUrl);
       } catch (e) {
         item.tentativas++;
-        console.error(`[drive] falhou (${item.tentativas}/${TENTATIVAS}) ${item.pdfUrl.split("/").slice(-2).join("/")}: ${e.message}`);
+        const nome = item.pdfUrl ? item.pdfUrl.split("/").slice(-2).join("/") : item.ck;
+        console.error(`[drive] falhou (${item.tentativas}/${TENTATIVAS}) ${nome}: ${e.message}`);
         if (item.tentativas < TENTATIVAS) { fila.push(item); await new Promise((r) => setTimeout(r, 5000 * item.tentativas)); }
-        else { stats.falhas++; naFila.delete(item.pdfUrl); }
+        else { stats.falhas++; naFila.delete(item.pdfUrl ?? `obra:${item.ck}`); }
       }
     }
   } finally { trabalhando = false; }
