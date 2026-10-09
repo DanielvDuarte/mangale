@@ -101,7 +101,10 @@ acompanhar e faz pausas). Mostra o progresso, dá para **parar**, e se a obra j�
 "Tudo guardado no Drive ✓ (sincronizado)"; "Conferir novos" traz só o que foi publicado depois. Só o **dono**
 pode usar: o servidor confere o login Google do app e aceita apenas a conta dona do Drive (ou as de
 `OWNER_EMAILS`, no Render, separadas por vírgula). O PC com o relay precisa estar ligado durante o envio.
-Se o PC desligar no meio, o envio para; ao ligar, toque em "Guardar" de novo e ele continua do ponto onde parou.
+Depois de tocar em "Guardar", **pode fechar a página**: o envio roda no relay, no PC. O pedido fica gravado em disco
+(`obras-guardando.json`): se o relay reiniciar ou o PC desligar no meio, ao ligar de novo ele **retoma sozinho** do ponto onde
+parou. Enquanto houver envio, o relay impede o Windows de suspender o PC (a tela pode apagar; ao terminar, volta ao normal).
+O PC só precisa ficar ligado e na tomada, e o relay/túnel abertos.
 
 Com o Drive ligado, a rotina diária baixa até **50 capítulos** à frente de cada obra (`CACHE_AHEAD`), em lotes de até
 40 por rodada (`CACHE_MAX_POR_RODADA`), continuando na conferência seguinte (a cada 30 min) até acabar.

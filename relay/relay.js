@@ -129,5 +129,6 @@ http.createServer(async (req, res) => {
   await driveSync.carregarIndice();
   driveSync.reconciliarObras();
   agendar();
+  await obraSync.retomar(); // continua as obras que estavam sendo guardadas quando o relay parou
   console.error(`[relay] cache em ${(await resumo()).pasta} | conversor de PDF: ${pdf.disponivel() ? "ok" : "indisponível"} | Drive: ${driveSync.ativo() ? "ligado" : "desligado"}`);
 });
