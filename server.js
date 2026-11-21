@@ -17,6 +17,7 @@ import { relayPdfPage, relayJson } from "./lib/relayPdf.js";
 import { driveConfigured } from "./lib/drive.js";
 import { obraDoDrive } from "./lib/driveCatalog.js";
 import { exigirDono } from "./lib/firebaseAuth.js";
+import { traduzir, limparResumo, encurtar } from "./lib/translate.js";
 import { md, qs } from "./sources/mangadex.js";
 import { pickChapters, findReferences, refreshManga, sourceForChapter } from "./sources/index.js";
 
@@ -89,29 +90,63 @@ function firstAlt(altTitles, langs) {
   return null;
 }
 
+// Nomes dos gêneros em português (os do menu + outros que aparecem nas etiquetas da obra).
+const TAG_EXTRA = {
+  "Gore": "Gore", "Full Color": "Colorido", "Long Strip": "Webtoon", "Web Comic": "Webcomic", "Adaptation": "Adaptação",
+  "Official Colored": "Colorido oficial", "Award Winning": "Premiado", "Anthology": "Antologia", "Demons": "Demônios",
+  "Ghosts": "Fantasmas", "Vampires": "Vampiros", "Zombies": "Zumbis", "Genderswap": "Troca de gênero",
+  "Magical Girls": "Garotas mágicas", "Philosophical": "Filosófico", "Police": "Polícia", "Aliens": "Alienígenas",
+  "Animals": "Animais", "Delinquents": "Delinquentes", "Mafia": "Máfia", "Office Workers": "Trabalho de escritório",
+  "Reverse Harem": "Harém reverso", "Virtual Reality": "Realidade virtual", "Traditional Games": "Jogos tradicionais",
+  "Gyaru": "Gyaru", "Loli": "Loli", "Doujinshi": "Doujinshi", "4-Koma": "4-Koma", "Oneshot": "Capítulo único",
+  "Self-Published": "Independente", "Survival": "Sobrevivência", "Wuxia": "Wuxia", "Ninja": "Ninja", "Samurai": "Samurai",
+  "Crossdressing": "Crossdressing", "Cooking": "Culinária", "Fan Colored": "Colorido por fãs", "Incest": "Incesto",
+};
+const tagPt = (en) => TAG_PT[en] || TAG_EXTRA[en] || en;
+
 function normalizeManga(item) {
   const a = item.attributes || {};
   const titleMain = a.title?.en || Object.values(a.title || {})[0] || "Sem título";
-  const original = firstAlt(a.altTitles, ["ja", "ja-ro", "ko", "ko-ro", "zh", "zh-hk", "zh-ro"]) || titleMain;
+  const native = firstAlt(a.altTitles, ["ja", "ko", "zh", "zh-hk"]);
+  const roman = firstAlt(a.altTitles, ["ja-ro", "ko-ro", "zh-ro"]);
+  const en = a.title?.en || firstAlt(a.altTitles, ["en"]);
   const pt = firstAlt(a.altTitles, ["pt-br", "pt"]);
+  // Título principal em português (como o pessoal procura); sem tradução, o inglês. Embaixo ficam o inglês e o original.
+  const principal = pt || en || titleMain;
+  const norm = (s) => String(s || "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+  const titleEn = en && norm(en) !== norm(principal) ? en : null;
+  const orig = native || roman || titleMain;
+  const titleOriginal = norm(orig) !== norm(principal) && norm(orig) !== norm(titleEn) ? orig : (roman && norm(roman) !== norm(principal) && norm(roman) !== norm(titleEn) ? roman : "");
+  const original = titleOriginal;
   const cover = (item.relationships || []).find((r) => r.type === "cover_art");
   const coverFile = cover?.attributes?.fileName;
   const coverUrl = coverFile
     ? `/api/image?url=${encodeURIComponent(`https://uploads.mangadex.org/covers/${item.id}/${coverFile}.512.jpg`)}`
     : null;
   const lang = a.originalLanguage;
+  const descPt = a.description?.["pt-br"] || a.description?.pt || "";
+  const descOutro = a.description?.en || Object.values(a.description || {})[0] || "";
   return {
     id: item.id,
-    titlePt: pt || titleMain,
+    titlePt: principal,
+    titleEn,
     titleOriginal: original,
     type: TYPE_BY_LANG[lang] || "HQ",
     mode: readingMode(lang),
     year: a.year || null,
     status: a.status || null,
     cover: coverUrl,
-    tags: (a.tags || []).map((t) => t.attributes?.name?.en).filter(Boolean).slice(0, 6),
-    description: a.description?.["pt-br"] || a.description?.pt || a.description?.en || "",
+    tags: (a.tags || []).map((t) => t.attributes?.name?.en).filter(Boolean).map(tagPt).slice(0, 8),
+    description: limparResumo(descPt || descOutro),
+    descTraduzir: !descPt && !!descOutro, // resumo só existe em outro idioma: o servidor traduz antes de enviar
   };
+}
+
+// Resumo em português: traduz (com cache) o que só existe em inglês.
+async function resumoPt(m, max) {
+  let d = m.description;
+  if (d && m.descTraduzir) d = await traduzir(max ? encurtar(d, max * 2) : d);
+  return max ? encurtar(d, max) : d;
 }
 
 // Todos os títulos conhecidos da obra, os mais úteis para achar em outra fonte primeiro
@@ -150,7 +185,10 @@ app.get("/api/search", async (req, res) => {
         ...(q ? { "order[relevance]": "desc" } : { "order[followedCount]": "desc" }),
       });
       const j = await md(`/manga?${query}`);
-      return { results: (j.data || []).map(normalizeManga), total: j.total || 0 };
+      const results = (j.data || []).map(normalizeManga);
+      // Só as primeiras obras levam resumo (alimenta o carrossel de destaque), já em português e curto.
+      await Promise.all(results.map(async (m, i) => { m.description = i < 5 && offset === 0 ? await resumoPt(m, 300) : ""; delete m.descTraduzir; }));
+      return { results, total: j.total || 0 };
     });
     res.json(out);
   } catch (e) {
@@ -177,6 +215,8 @@ app.get("/api/manga/:id", async (req, res) => {
     const manga = normalizeManga(detail.data);
     const author = (detail.data.relationships || []).find((r) => r.type === "author");
     manga.author = author?.attributes?.name || null;
+    manga.description = await resumoPt(manga);
+    delete manga.descTraduzir;
 
     const titles = allTitles(detail.data);
     const [picked, references] = await Promise.all([

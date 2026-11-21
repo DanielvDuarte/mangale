@@ -14,7 +14,14 @@ let state = {
   tags: [],                // gêneros do menu, vindos de /api/tags
   results: [],
   total: 0,                // total de resultados no MangaDex (p/ "carregar mais")
+  fetched: 0,              // quantos itens já foram pedidos ao servidor (deslocamento da próxima página)
   loadingMore: false,
+  moreErr: null,
+  searching: false,        // buscando (a lista de obras); `loading` é só da tela de detalhe/leitor
+  searchErr: null,
+  genresOpen: false,       // menu de gêneros expandido
+  libScroll: 0,            // rolagem da biblioteca, para voltar ao mesmo ponto depois de abrir uma obra
+  restoreScroll: null,
   loading: false,
   error: null,
   manga: null,             // detalhe carregado
@@ -41,13 +48,13 @@ const changed = () => window.MangaSync?.push();   // avisa a sincronização (se
 function isFav(id) { return !!favs[id] && !favs[id].deleted }
 function toggleFav(m) {
   if (isFav(m.id)) favs[m.id] = { deleted: true, ts: Date.now() };
-  else favs[m.id] = { id: m.id, titlePt: m.titlePt, titleOriginal: m.titleOriginal, cover: m.cover, type: m.type, ts: Date.now() };
+  else favs[m.id] = { id: m.id, titlePt: m.titlePt, titleEn: m.titleEn, titleOriginal: m.titleOriginal, cover: m.cover, type: m.type, ts: Date.now() };
   write(FKEY, favs); changed();
 }
 function setProgress(id, chIdx, chNumber, page) {
   const m = state.manga;
   // guarda título/capa junto, pra montar "Continuar lendo" na página principal
-  const meta = m && m.id === id ? { titlePt: m.titlePt, titleOriginal: m.titleOriginal, cover: m.cover, type: m.type } : {};
+  const meta = m && m.id === id ? { titlePt: m.titlePt, titleEn: m.titleEn, titleOriginal: m.titleOriginal, cover: m.cover, type: m.type } : {};
   progress[id] = { ...(prog(id) || {}), ...meta, chIdx, chNumber, page, ts: Date.now() };
   write(PKEY, progress); changed();
 }
@@ -95,38 +102,76 @@ const CATS = [["", "Todas"], ["manga", "Mangá"], ["manhwa", "Manhwa"], ["manhua
 const CAT_TYPE = { manga: "Mangá", manhwa: "Manhwa", manhua: "Manhua" };
 const ADULT_KEY = "mangale_adult_ok_v1";
 const catQ = () => (state.cat ? `&cat=${state.cat}` : "") + (state.genre ? `&tag=${state.genre}` : "") + (state.adult ? "&adult=1" : "");
-window.setGenre = (id) => { state.genre = id; state.adult = false; if (state.tab !== "buscar") state.tab = "buscar"; doSearch(); };
+window.setGenre = (id) => { state.genre = id; state.adult = false; if (state.tab !== "buscar") state.tab = "buscar"; refreshLibrary(); };
 window.setAdult = () => {
-  if (state.adult) { state.adult = false; return doSearch(); }
+  if (state.adult) { state.adult = false; return refreshLibrary(); }
   let ok = false; try { ok = localStorage.getItem(ADULT_KEY) === "1"; } catch {}
   if (!ok) {
     if (!confirm("Conteúdo adulto (+18): erótico/hentai. Você confirma que tem 18 anos ou mais?")) return;
     try { localStorage.setItem(ADULT_KEY, "1"); } catch {}
   }
-  state.adult = true; state.genre = ""; state.tab = "buscar"; doSearch();
+  state.adult = true; state.genre = ""; state.tab = "buscar"; refreshLibrary();
 };
-async function loadTags() { try { go({ tags: (await api("/api/tags")).tags || [] }); } catch { /* sem menu de gêneros: o app segue normal */ } }
+window.toggleGenres = () => { state.genresOpen = !state.genresOpen; paintFilters(); };
+async function loadTags() { try { state.tags = (await api("/api/tags")).tags || []; if (state.view === "library") paintFilters(); } catch { /* sem menu de gêneros: o app segue normal */ } }
 const inCat = (type) => !state.cat || type === CAT_TYPE[state.cat];
-window.setCat = (c) => { state.cat = c; if (state.tab === "buscar") doSearch(); else render(); };
+window.setCat = (c) => { state.cat = c; if (state.tab === "buscar") refreshLibrary(); else render(); };
+
+// Logo / "Início": volta para a tela principal com tudo limpo (populares, sem filtros).
+window.goHome = () => {
+  state.query = ""; state.cat = ""; state.genre = ""; state.adult = false; state.tab = "buscar";
+  state.restoreScroll = null; state.view = "library";
+  render(); window.scrollTo({ top: 0 });
+  doSearch();
+};
+window.backToLibrary = () => { state.restoreScroll = state.libScroll; go({ view: "library" }); };
+
+/* -------- busca: atualiza só a área de resultados (não perde o foco da caixa) + rolagem infinita -------- */
+let searchSeq = 0;
+function refreshLibrary() { if (state.view !== "library") state.view = "library"; if (!document.getElementById("results")) render(); doSearch(); }
 
 async function doSearch() {
-  go({ loading: true, error: null, results: [], total: 0 });
+  const seq = ++searchSeq;
+  Object.assign(state, { searching: true, searchErr: null, results: [], total: 0, fetched: 0, loadingMore: false, moreErr: null });
+  paintResults();
   try {
     const { results, total } = await api(`/api/search?q=${encodeURIComponent(state.query)}${catQ()}`);
-    go({ results, total, loading: false });
-  } catch (e) { go({ loading: false, error: e.message }); }
+    if (seq !== searchSeq) return; // chegou depois de uma busca mais nova: descarta
+    Object.assign(state, { results, total, fetched: results.length, searching: false });
+  } catch (e) {
+    if (seq !== searchSeq) return;
+    Object.assign(state, { searching: false, searchErr: e.message });
+  }
+  paintResults();
 }
 
 async function loadMore() {
-  if (state.loadingMore) return;
-  state.loadingMore = true; render();
+  if (state.loadingMore || state.searching || state.fetched >= state.total) return;
+  const seq = searchSeq;
+  Object.assign(state, { loadingMore: true, moreErr: null }); paintEnd();
   try {
-    const { results, total } = await api(`/api/search?q=${encodeURIComponent(state.query)}&offset=${state.results.length}${catQ()}`);
+    const { results, total } = await api(`/api/search?q=${encodeURIComponent(state.query)}&offset=${state.fetched}${catQ()}`);
+    if (seq !== searchSeq) return;
     const seen = new Set(state.results.map((m) => m.id));
-    go({ results: [...state.results, ...results.filter((m) => !seen.has(m.id))], total, loadingMore: false });
-  } catch (e) { go({ loadingMore: false, error: e.message }); }
+    const fresh = results.filter((m) => !seen.has(m.id));
+    state.results.push(...fresh);
+    state.fetched += results.length;
+    state.total = results.length ? total : state.fetched; // página vazia: acabou (evita loop)
+    document.getElementById("grid")?.insertAdjacentHTML("beforeend", fresh.map(cardHTML).join(""));
+  } catch (e) { if (seq === searchSeq) state.moreErr = e.message; }
+  if (seq === searchSeq) { state.loadingMore = false; paintEnd(); }
 }
 window.loadMore = loadMore;
+
+// Sentinela no fim da lista: ao chegar perto dele (a 700 px), carrega a próxima página sozinho.
+const endObserver = "IntersectionObserver" in window
+  ? new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) loadMore(); }, { rootMargin: "0px 0px 700px 0px" })
+  : null;
+function watchEnd() {
+  endObserver?.disconnect();
+  const el = document.getElementById("end");
+  if (el && !state.moreErr && state.fetched < state.total) endObserver?.observe(el);
+}
 
 // Fonte escolhida à mão por obra (senão o servidor usa a que tiver mais capítulos).
 const SKEY = "mangale_source_v1";
@@ -135,7 +180,9 @@ const forcedSource = (id) => read(SKEY)[id] || null;
 async function openDetail(id, source, keepOrder, refresh) {
   const force = source === undefined ? forcedSource(id) : source; // "" = voltar ao automático
   clearInterval(driveTimer);
+  if (state.view === "library") state.libScroll = window.scrollY;
   go({ view: "detail", loading: true, error: null, manga: null, drive: null, chOrder: keepOrder ? state.chOrder : null });
+  if (!keepOrder && !refresh) window.scrollTo(0, 0);
   const q = [force ? `source=${encodeURIComponent(force)}` : "", refresh ? "refresh=1" : ""].filter(Boolean).join("&");
   try {
     const manga = await api(`/api/manga/${id}${q ? `?${q}` : ""}`);
@@ -257,6 +304,7 @@ async function openReader(chIdx, page, refresh) {
 window.softRefresh = () => {
   if (state.view === "reader") return openReader(state.chIdx, state.page, true);
   if (state.view === "detail") return refreshDetail();
+  if (state.tab === "favoritos") return render();
   return doSearch();
 };
 
@@ -315,37 +363,56 @@ window.installApp = async () => {
 
 /* -------- render raiz -------- */
 function render() {
+  clearInterval(heroTimer);
   if (state.view === "reader") return renderReader();
-  let html = `<div class="topbar">
-    <div class="logo"><img class="logo-img" src="/icons/favicon-48.png" alt="">MangáLê</div><div class="spacer"></div>
+  const favN = Object.values(live(favs)).length;
+  const nav = (k, l, fn) => `<button class="nav-link ${state.view === "library" && state.tab === k ? "active" : ""}" onclick="${fn}">${l}</button>`;
+  let html = `<header class="topbar">
+    <button class="logo" onclick="goHome()" title="Ir para a tela principal" aria-label="MangáLê — tela principal"><img class="logo-img" src="/icons/favicon-48.png" alt=""><span>MANGÁ<b>LÊ</b></span></button>
+    <nav class="nav">${nav("buscar", "Início", "goHome()")}${nav("favoritos", `Favoritos${favN ? ` <i>${favN}</i>` : ""}`, "switchTab('favoritos')")}</nav>
+    <div class="spacer"></div>
     <button class="refresh-top" onclick="softRefresh()" title="Atualizar esta tela" aria-label="Atualizar esta tela">↻</button>
     ${window.MangaSync?.btnHTML() || ""}${installBtnHTML()}
-  </div>`;
+  </header>`;
   html += state.view === "detail" ? renderDetail() : renderLibrary();
   app.innerHTML = html;
-  const q = document.getElementById("q");
-  if (q && state.view === "library") { q.focus(); q.value = state.query; q.setSelectionRange(q.value.length, q.value.length); }
+  if (state.view === "library") {
+    const q = document.getElementById("q");
+    if (q) q.value = state.query;
+    heroStart(); watchEnd();
+    if (state.restoreScroll != null) { const y = state.restoreScroll; state.restoreScroll = null; window.scrollTo(0, y); }
+  }
 }
 
 /* -------- card -------- */
+// Título principal em português; embaixo, em letra pequena, o nome em inglês e o original.
+const subtitulo = (m) => [m.titleEn, m.titleOriginal].filter(Boolean).filter((v, i, a) => a.indexOf(v) === i).join(" · ");
+
 function cardHTML(m) {
   const cover = m.cover
     ? `<img src="${m.cover}" loading="lazy" alt="">`
     : `<div style="position:absolute;inset:0;display:grid;place-items:center;color:#667">sem capa</div>`;
   const badge = (m.type || "hq").toLowerCase();
+  const sub = subtitulo(m);
   return `<div class="card">
-    <button class="cover" onclick="openDetail('${m.id}')">
+    <button class="cover" onclick="openDetail('${m.id}')" aria-label="${esc(m.titlePt)}">
       ${cover}<span class="badge ${badge}">${m.type || "HQ"}</span>
     </button>
-    <button class="fav ${isFav(m.id) ? "on" : ""}" onclick="favCard('${m.id}')" aria-label="favoritar">${isFav(m.id) ? "♥" : "♡"}</button>
-    <button class="meta" style="text-align:left" onclick="openDetail('${m.id}')">
-      <div class="pt">${esc(m.titlePt)}</div><div class="og">${esc(m.titleOriginal)}</div>
+    <button class="fav ${isFav(m.id) ? "on" : ""}" data-fav="${m.id}" onclick="favCard('${m.id}')" aria-label="favoritar">${isFav(m.id) ? "♥" : "♡"}</button>
+    <button class="meta" onclick="openDetail('${m.id}')">
+      <div class="pt">${esc(m.titlePt)}</div>${sub ? `<div class="og">${esc(sub)}</div>` : ""}
     </button>
   </div>`;
 }
 window.favCard = (id) => {
   const m = state.results.find((x) => x.id === id) || live(favs)[id] || (state.manga?.id === id ? state.manga : null);
-  if (m) { toggleFav(m); render(); }
+  if (!m) return;
+  toggleFav(m);
+  // atualiza só os corações (sem redesenhar a tela e perder a posição da rolagem)
+  document.querySelectorAll(`[data-fav="${id}"]`).forEach((b) => { b.classList.toggle("on", isFav(id)); b.textContent = isFav(id) ? "♥" : "♡"; });
+  if (state.view === "library" && state.tab === "favoritos") render();
+  else if (state.view === "detail") render();
+  else document.querySelectorAll(".nav-link i").forEach((i) => (i.textContent = Object.values(live(favs)).length));
 };
 
 /* -------- continuar lendo (obras já abertas) -------- */
@@ -362,61 +429,144 @@ function recentHTML() {
         ${p.cover ? `<img src="${p.cover}" loading="lazy" alt="">` : ""}<span class="badge ${badge}">${p.type || "HQ"}</span>
       </button>
       <button class="fav" onclick="removeProgress('${id}')" aria-label="remover do histórico" title="Remover do histórico">✕</button>
-      <button class="meta" style="text-align:left" onclick="openDetail('${id}')">
+      <button class="meta" onclick="openDetail('${id}')">
         <div class="pt">${esc(p.titlePt)}</div><div class="og">Cap ${esc(String(p.chNumber))} · pág. ${p.page}</div>
       </button>
     </div>`;
   }).join("");
-  return `<section class="recent"><div class="sec-title" style="margin-top:0">Continuar lendo</div><div class="rail">${items}</div></section>`;
+  return `<section class="recent"><h2 class="sec-h">Continuar lendo</h2><div class="rail">${items}</div></section>`;
+}
+
+/* -------- carrossel de destaques (as obras mais populares) -------- */
+const HERO_N = 5;
+let heroTimer = null, heroIdx = 0;
+const heroOn = () => state.tab === "buscar" && !state.query && !state.genre && !state.adult && !state.searching && state.results.length >= 3;
+
+function heroHTML() {
+  const list = state.results.slice(0, HERO_N);
+  const slides = list.map((m, i) => {
+    const sub = subtitulo(m);
+    return `<article class="slide ${i === 0 ? "on" : ""}">
+      <div class="slide-bg" style="background-image:url('${m.cover || ""}')"></div>
+      <div class="slide-body">
+        <div class="slide-meta"><span class="badge ${(m.type || "hq").toLowerCase()}">${m.type || "HQ"}</span>${m.status ? `<span class="pill">${traduzStatus(m.status)}</span>` : ""}${m.year ? `<span class="pill ghost">${m.year}</span>` : ""}</div>
+        <h2 class="slide-title">${esc(m.titlePt)}</h2>
+        ${sub ? `<div class="slide-sub">${esc(sub)}</div>` : ""}
+        ${m.description ? `<p class="slide-desc">${esc(m.description)}</p>` : ""}
+        <div class="slide-cta">
+          <button class="btn-white" onclick="openDetail('${m.id}')">LER AGORA</button>
+          <button class="btn-glass" onclick="openDetail('${m.id}')">DETALHES</button>
+        </div>
+      </div>
+      ${m.cover ? `<button class="slide-cover" onclick="openDetail('${m.id}')" aria-label="${esc(m.titlePt)}"><img src="${m.cover}" alt=""></button>` : ""}
+    </article>`;
+  }).join("");
+  const dots = list.map((_, i) => `<button class="dot ${i === 0 ? "on" : ""}" onclick="heroGo(${i})" aria-label="Destaque ${i + 1}"></button>`).join("");
+  return `<section class="hero" id="hero" aria-label="Destaques">${slides}<div class="hero-nav"><span class="hero-count">01 / ${String(list.length).padStart(2, "0")}</span><div class="dots">${dots}</div></div></section>`;
+}
+window.heroGo = (i) => {
+  const hero = document.getElementById("hero"); if (!hero) return;
+  const n = hero.querySelectorAll(".slide").length; heroIdx = (i + n) % n;
+  hero.querySelectorAll(".slide").forEach((s, k) => s.classList.toggle("on", k === heroIdx));
+  hero.querySelectorAll(".dot").forEach((d, k) => d.classList.toggle("on", k === heroIdx));
+  hero.querySelector(".hero-count").textContent = `${String(heroIdx + 1).padStart(2, "0")} / ${String(n).padStart(2, "0")}`;
+};
+function heroStart() {
+  clearInterval(heroTimer); heroIdx = 0;
+  if (!document.getElementById("hero")) return;
+  heroTimer = setInterval(() => { if (!document.hidden) heroGo(heroIdx + 1); }, 7000);
 }
 
 /* -------- biblioteca -------- */
-function renderLibrary() {
-  const favList = Object.values(live(favs));
-  const tabs = [["buscar", "Buscar"], ["favoritos", `Favoritos${favList.length ? ` (${favList.length})` : ""}`]];
-  let body = "";
-
-  if (state.tab === "favoritos") {
-    const list = favList.filter((f) => inCat(f.type));
-    body = `<div class="grid">${list.length ? list.map(cardHTML).join("") : favList.length ? `<div class="empty">Nenhum favorito nesta categoria.</div>` : `<div class="empty">Nenhum favorito ainda ♡<br>Toque no coração em qualquer obra.</div>`}</div>`;
-  } else {
-    if (state.error) body += `<div class="err">${esc(state.error)}${retryButtons()}</div>`;
-    if (state.loading) body += `<div class="grid"><div class="loading">Buscando…${slowHint()}</div></div>`;
-    else if (!state.results.length) body += `<div class="grid"><div class="empty">${state.query ? "Nada encontrado 🔍" : "Busque por um título ou toque em Buscar para ver populares em pt-br."}</div></div>`;
-    else {
-      const more = state.results.length < state.total
-        ? `<button class="more-btn" onclick="loadMore()" ${state.loadingMore ? "disabled" : ""}>${state.loadingMore ? "Carregando…" : "Carregar mais"}</button>` : "";
-      body += `<div class="grid">${state.results.map(cardHTML).join("")}${more}</div>`;
-    }
-  }
-
-  return `<div class="wrap">
-    ${state.tab === "buscar" ? `<div class="search">🔍
-      <input id="q" placeholder="Buscar mangá ou manhwa em português…" onkeydown="if(event.key==='Enter')submitSearch(this.value)">
-    </div>` : ""}
-    <div class="tabs">${tabs.map(([k, l]) => `<button class="tab ${state.tab === k ? "active" : ""}" onclick="switchTab('${k}')">${l}</button>`).join("")}</div>
-    ${state.tags.length ? `<div class="genres" role="group" aria-label="Gêneros">
-      <button class="tab small ${!state.genre && !state.adult ? "active" : ""}" onclick="setGenre('')">Todos os gêneros</button>
-      ${state.tags.map((t) => `<button class="tab small ${state.genre === t.id ? "active" : ""}" onclick="setGenre('${t.id}')">${esc(t.name)}</button>`).join("")}
-      <button class="tab small ${state.adult ? "active" : ""}" onclick="setAdult()" title="Conteúdo adulto">+18</button>
-    </div>` : ""}
-    <div class="tabs cats" role="group" aria-label="Tipo">${CATS.map(([k, l]) => `<button class="tab small ${state.cat === k ? "active" : ""}" onclick="setCat('${k}')">${l}</button>`).join("")}</div>
-    ${state.tab === "buscar" && !state.query ? recentHTML() : ""}
-    ${body}
-    <div class="foot"><button class="linkbtn" onclick="reloadApp()">↻ Recarregar o app (baixa a versão mais nova)</button> · <a class="linkbtn" href="/privacidade" target="_blank" rel="noopener">Privacidade</a></div>
-  </div>`;
+const GENRES_VISIBLE = 12;
+function filtersHTML() {
+  const cats = `<div class="seg" role="group" aria-label="Tipo">${CATS.map(([k, l]) => `<button class="${state.cat === k ? "on" : ""}" onclick="setCat('${k}')">${l}</button>`).join("")}</div>`;
+  if (state.tab !== "buscar" || !state.tags.length) return cats;
+  const shown = state.tags.filter((t, i) => state.genresOpen || i < GENRES_VISIBLE || t.id === state.genre);
+  const hidden = state.tags.length - shown.length;
+  return `${cats}
+    <div class="genres" role="group" aria-label="Gêneros">
+      <button class="chipbtn ${!state.genre && !state.adult ? "on" : ""}" onclick="setGenre('')">Todos</button>
+      ${shown.map((t) => `<button class="chipbtn ${state.genre === t.id ? "on" : ""}" onclick="setGenre('${t.id}')">${esc(t.name)}</button>`).join("")}
+      <button class="chipbtn adult ${state.adult ? "on" : ""}" onclick="setAdult()" title="Conteúdo adulto">+18</button>
+      ${state.tags.length > GENRES_VISIBLE ? `<button class="chipbtn more" onclick="toggleGenres()">${state.genresOpen ? "Menos ▴" : `Mais gêneros ▾`}</button>` : ""}
+    </div>`;
 }
-window.submitSearch = (v) => { state.query = v.trim(); doSearch(); };
+function paintFilters() { const el = document.getElementById("filters"); if (el) el.innerHTML = filtersHTML(); }
+
+// Fim da lista: carregando / erro / "carregar mais" (reserva, caso a rolagem automática falhe) / fim.
+function endHTML() {
+  if (state.loadingMore) return `<div class="end-msg"><div class="spinner sm"></div>Carregando mais obras…</div>`;
+  if (state.moreErr) return `<div class="end-msg">Não deu para carregar mais. <button class="retry-btn" onclick="loadMore()">↻ Tentar de novo</button></div>`;
+  if (state.fetched < state.total) return `<button class="more-btn" onclick="loadMore()">Carregar mais</button>`;
+  return state.results.length > 6 ? `<div class="end-msg dim">Você chegou ao fim ✦</div>` : "";
+}
+function paintEnd() { const el = document.getElementById("end"); if (el) { el.innerHTML = endHTML(); watchEnd(); } }
+
+function sectionTitle() {
+  if (state.query) return `Resultados para “${esc(state.query)}”`;
+  if (state.adult) return "Conteúdo +18";
+  const g = state.tags.find((t) => t.id === state.genre);
+  if (g) return esc(g.name);
+  return "Obras populares";
+}
+
+function resultsHTML() {
+  if (state.tab === "favoritos") {
+    const favList = Object.values(live(favs)), list = favList.filter((f) => inCat(f.type));
+    return `<h2 class="sec-h">Seus favoritos</h2><div class="grid">${list.length ? list.map(cardHTML).join("") : favList.length ? `<div class="empty">Nenhum favorito nesta categoria.</div>` : `<div class="empty">Nenhum favorito ainda ♡<br>Toque no coração em qualquer obra.</div>`}</div>`;
+  }
+  let out = "";
+  if (state.searchErr) out += `<div class="err">${esc(state.searchErr)}${retryButtons()}</div>`;
+  if (state.searching) {
+    return out + `<div class="grid skeleton">${Array.from({ length: 12 }, () => `<div class="card"><div class="cover sk"></div><div class="sk line"></div><div class="sk line short"></div></div>`).join("")}</div><div class="end-msg dim">Buscando…${slowHint()}</div>`;
+  }
+  if (!state.results.length) return out + (state.searchErr ? "" : `<div class="grid"><div class="empty">${state.query ? "Nada encontrado 🔍<br>Tente outro nome." : "Nenhuma obra encontrada."}</div></div>`);
+  const list = heroOn() ? state.results.slice(HERO_N) : state.results;
+  if (!state.query && !state.genre && !state.adult) out += recentHTML();
+  out += `<h2 class="sec-h">${sectionTitle()}${state.query ? ` <small>${state.total} obra${state.total === 1 ? "" : "s"}</small>` : ""}</h2>`;
+  out += `<div class="grid" id="grid">${list.map(cardHTML).join("")}</div><div id="end">${endHTML()}</div>`;
+  return out;
+}
+const heroSlotHTML = () => (heroOn() ? heroHTML() : "");
+function paintResults() {
+  const box = document.getElementById("results");
+  if (!box) { if (state.view === "library") render(); return; }
+  box.innerHTML = resultsHTML();
+  const slot = document.getElementById("hero-slot"); if (slot) slot.innerHTML = heroSlotHTML();
+  paintFilters(); heroStart(); watchEnd();
+}
+
+function renderLibrary() {
+  return `<main class="wrap">
+    <div id="hero-slot">${state.tab === "buscar" ? heroSlotHTML() : ""}</div>
+    ${state.tab === "buscar" ? `<form class="search" onsubmit="event.preventDefault();submitSearch(document.getElementById('q').value)" role="search">
+      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+      <input id="q" type="search" enterkeyhint="search" autocomplete="off" placeholder="Buscar mangá, manhwa ou manhua…" oninput="typeSearch(this.value)">
+    </form>` : ""}
+    <section class="filters" id="filters">${filtersHTML()}</section>
+    <div id="results">${resultsHTML()}</div>
+    <div class="foot"><button class="linkbtn" onclick="reloadApp()">↻ Recarregar o app (baixa a versão mais nova)</button> · <a class="linkbtn" href="/privacidade" target="_blank" rel="noopener">Privacidade</a></div>
+  </main>`;
+}
+// Busca enquanto digita (espera 450 ms de pausa) ou ao apertar Enter.
+let typeT;
+window.typeSearch = (v) => {
+  clearTimeout(typeT);
+  typeT = setTimeout(() => { const q = v.trim(); if (q !== state.query) { state.query = q; doSearch(); } }, 450);
+};
+window.submitSearch = (v) => { clearTimeout(typeT); state.query = v.trim(); doSearch(); document.getElementById("q")?.blur(); };
 window.switchTab = (t) => {
   state.tab = t;
-  if (t === "buscar" && !state.results.length && !state.query) doSearch(); // mostra populares
-  else render();
+  if (state.view !== "library") state.view = "library";
+  if (t === "buscar" && !state.results.length && !state.query) { render(); doSearch(); } // mostra populares
+  else { render(); window.scrollTo({ top: 0 }); }
 };
 
 /* -------- detalhe -------- */
 function renderDetail() {
-  if (state.loading) return `<div class="wrap"><button class="back" onclick="go({view:'library'})">‹ Voltar</button><div class="loading">Carregando…${slowHint()}</div></div>`;
-  if (state.error) return `<div class="wrap"><button class="back" onclick="go({view:'library'})">‹ Voltar</button><div class="err">${esc(state.error)}${retryButtons()}</div></div>`;
+  if (state.loading) return `<div class="wrap"><button class="back" onclick="backToLibrary()">‹ Voltar</button><div class="loading">Carregando…${slowHint()}</div></div>`;
+  if (state.error) return `<div class="wrap"><button class="back" onclick="backToLibrary()">‹ Voltar</button><div class="err">${esc(state.error)}${retryButtons()}</div></div>`;
   const m = state.manga; const pr = m.chapters.length ? prog(m.id) : null;
   const at = pr ? resumePoint(m, pr) : null; // { idx, page } na lista atual
 
@@ -474,12 +624,12 @@ function renderDetail() {
   return `<div>
     <div class="detail-hero">
       <div class="hero-bg" style="${bg}"></div>
-      <button class="back" onclick="go({view:'library'})">‹ Biblioteca</button>
+      <button class="back" onclick="backToLibrary()">‹ Voltar</button>
       <div class="hero-row">
         <div class="hero-cover">${m.cover ? `<img src="${m.cover}" alt="">` : ""}</div>
         <div class="hero-info">
           <h1>${esc(m.titlePt)}</h1>
-          <div class="og-title">${esc(m.titleOriginal)}</div>
+          ${subtitulo(m) ? `<div class="og-title">${subtitulo(m).split(" · ").map((t) => `<span>${esc(t)}</span>`).join("")}</div>` : ""}
           <div class="chips">${m.tags.map((t) => `<span class="chip">${esc(t)}</span>`).join("")}</div>
           <div class="facts">
             ${m.author ? `<span><b>${esc(m.author)}</b></span>` : ""}
@@ -493,7 +643,7 @@ function renderDetail() {
       ${m.description ? `<p class="synopsis">${esc(m.description)}</p>` : ""}
       <div class="cta">
         ${m.chapters.length ? `<button class="btn-primary" onclick="openReader(${ctaCh},${ctaPage})">${pr ? "Continuar · Cap " + m.chapters[ctaCh].number : "Começar a ler"}</button>` : ""}
-        <button class="btn-ghost ${isFav(m.id) ? "" : ""}" onclick="favCard('${m.id}')" title="favoritar">${isFav(m.id) ? "♥" : "♡"}</button>
+        <button class="btn-ghost ${isFav(m.id) ? "on" : ""}" onclick="favCard('${m.id}')" title="favoritar">${isFav(m.id) ? "♥" : "♡"}</button>
       </div>
       <div class="sec-title">Capítulos · ${m.chapters.length}</div>
       ${srcBar}
@@ -513,7 +663,7 @@ function renderReader() {
   const hasPrev = state.chIdx > 0, hasNext = state.chIdx < m.chapters.length - 1;
   const topBar = `<div class="reader-bar top ${hide}">
     <button class="rb-back" onclick="go({view:'detail'})" title="Voltar à obra">‹</button>
-    <button class="rb-logo" onclick="go({view:'library'})" title="Menu principal"><img src="/icons/favicon-48.png" alt="MangáLê"></button>
+    <button class="rb-logo" onclick="goHome()" title="Menu principal"><img src="/icons/favicon-48.png" alt="MangáLê"></button>
     <div class="rb-title"><div class="t">${esc(m.titlePt)}</div>
       <div class="s">Cap ${ch.number}${ch.title ? " · " + esc(ch.title) : ""}${m.source.id === "merged" && srcName(m, ch.source) ? ` · <span class="via">${esc(srcName(m, ch.source))}</span>` : ""}</div></div>
     <button class="rb-ch" onclick="openReader(${state.chIdx - 1},1)" title="Capítulo anterior" aria-label="Capítulo anterior" ${hasPrev ? "" : "disabled"}>«</button>
