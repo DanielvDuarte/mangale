@@ -17,6 +17,7 @@ let state = {
   fetched: 0,              // quantos itens já foram pedidos ao servidor (deslocamento da próxima página)
   loadingMore: false,
   moreErr: null,
+  home: null,              // faixas da tela principal (/api/home)
   searching: false,        // buscando (a lista de obras); `loading` é só da tela de detalhe/leitor
   searchErr: null,
   genresOpen: false,       // menu de gêneros expandido
@@ -122,7 +123,7 @@ window.goHome = () => {
   state.query = ""; state.cat = ""; state.genre = ""; state.adult = false; state.tab = "buscar";
   state.restoreScroll = null; state.view = "library";
   render(); window.scrollTo({ top: 0 });
-  doSearch();
+  doSearch(); loadHome();
 };
 window.backToLibrary = () => { state.restoreScroll = state.libScroll; go({ view: "library" }); };
 
@@ -157,7 +158,7 @@ async function loadMore() {
     state.results.push(...fresh);
     state.fetched += results.length;
     state.total = results.length ? total : state.fetched; // página vazia: acabou (evita loop)
-    document.getElementById("grid")?.insertAdjacentHTML("beforeend", fresh.map(cardHTML).join(""));
+    document.getElementById("grid")?.insertAdjacentHTML("beforeend", fresh.map((m) => cardHTML(m)).join(""));
   } catch (e) { if (seq === searchSeq) state.moreErr = e.message; }
   if (seq === searchSeq) { state.loadingMore = false; paintEnd(); }
 }
@@ -388,7 +389,7 @@ function render() {
 // Título principal em português; embaixo, em letra pequena, o nome em inglês e o original.
 const subtitulo = (m) => [m.titleEn, m.titleOriginal].filter(Boolean).filter((v, i, a) => a.indexOf(v) === i).join(" · ");
 
-function cardHTML(m) {
+function cardHTML(m, extra = "") {
   const cover = m.cover
     ? `<img src="${m.cover}" loading="lazy" alt="">`
     : `<div style="position:absolute;inset:0;display:grid;place-items:center;color:#667">sem capa</div>`;
@@ -401,11 +402,11 @@ function cardHTML(m) {
     <button class="fav ${isFav(m.id) ? "on" : ""}" data-fav="${m.id}" onclick="favCard('${m.id}')" aria-label="favoritar">${isFav(m.id) ? "♥" : "♡"}</button>
     <button class="meta" onclick="openDetail('${m.id}')">
       <div class="pt">${esc(m.titlePt)}</div>${sub ? `<div class="og">${esc(sub)}</div>` : ""}
-    </button>
+    </button>${extra}
   </div>`;
 }
 window.favCard = (id) => {
-  const m = state.results.find((x) => x.id === id) || live(favs)[id] || (state.manga?.id === id ? state.manga : null);
+  const m = state.results.find((x) => x.id === id) || homeAll().find((x) => x.id === id) || live(favs)[id] || (state.manga?.id === id ? state.manga : null);
   if (!m) return;
   toggleFav(m);
   // atualiza só os corações (sem redesenhar a tela e perder a posição da rolagem)
@@ -434,7 +435,7 @@ function recentHTML() {
       </button>
     </div>`;
   }).join("");
-  return `<section class="recent"><h2 class="sec-h">Continuar lendo</h2><div class="rail">${items}</div></section>`;
+  return `<section class="recent">${secHead("clock", "Continuar lendo", "De onde você parou")}<div class="rail">${items}</div></section>`;
 }
 
 /* -------- carrossel de destaques (as obras mais populares) -------- */
@@ -477,6 +478,48 @@ function heroStart() {
   heroTimer = setInterval(() => { if (!document.hidden) heroGo(heroIdx + 1); }, 7000);
 }
 
+/* -------- cabeçalhos de seção (ícone + título + subtítulo) e faixas da tela principal -------- */
+const ICONS = {
+  bolt: '<path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/>',
+  star: '<path d="m12 2 3.1 6.3 6.9 1-5 4.9 1.2 6.8L12 17.8 5.8 21l1.2-6.8-5-4.9 6.9-1z"/>',
+  spark: '<path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5 18 18M18 6l-2.5 2.5M8.5 15.5 6 18"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  heart: '<path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l1 1.1L12 21l7.8-7.5 1-1.1a5.5 5.5 0 0 0 0-7.8z"/>',
+  fire: '<path d="M12 22c4 0 7-2.7 7-6.5 0-3-2-5-3.5-6.5C14.500 7.500 14 5.500 14 3c-3 2-6 5.500-6 9.500-1-.5-1.500-1.500-1.500-3C5 11 5 13 5 15.500 5 19.300 8 22 12 22z"/>',
+  search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
+};
+const secHead = (icon, title, sub) => `<div class="sec-head"><span class="sec-ico"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONS[icon]}</svg></span><div><h2>${title}</h2>${sub ? `<p>${sub}</p>` : ""}</div></div>`;
+
+const homeAll = () => (state.home ? [...state.home.updates, ...state.home.rated, ...state.home.fresh] : []);
+const ago = (iso) => {
+  const s = (Date.now() - Date.parse(iso)) / 1000;
+  if (!(s >= 0)) return "";
+  if (s < 3600) return Math.max(1, Math.floor(s / 60)) + " min";
+  if (s < 86400) return Math.floor(s / 3600) + " h";
+  if (s < 2592000) return Math.floor(s / 86400) + " d";
+  return fmtDate(iso);
+};
+const updExtra = (m) => `<button class="upd" onclick="openDetail('${m.id}')"><b>Cap. ${esc(String(m.latestChapter))}</b><span>${m.latestDate ? ago(m.latestDate) : ""}</span></button>`;
+const railHTML = (icon, title, sub, list, extra) => list.length
+  ? `<section class="rail-sec">${secHead(icon, title, sub)}<div class="rail big">${list.map((m) => cardHTML(m, extra ? extra(m) : "")).join("")}</div></section>` : "";
+
+// Só aparece na tela principal sem busca/filtros (as faixas ignoram o filtro de tipo, então somem quando ele está ligado).
+function homeHTML() {
+  if (state.tab !== "buscar" || state.query || state.genre || state.adult) return "";
+  let out = recentHTML();
+  const h = state.home;
+  if (h && !state.cat) {
+    out += railHTML("bolt", "Últimas atualizações", "Novos capítulos em português", h.updates, updExtra);
+    out += railHTML("star", "Mais bem avaliados", "As notas mais altas dos leitores", h.rated);
+    out += railHTML("spark", "Novidades", "Obras recém-chegadas ao catálogo", h.fresh);
+  }
+  return out;
+}
+function paintHome() { const el = document.getElementById("home-slot"); if (el) el.innerHTML = homeHTML(); }
+async function loadHome() {
+  try { state.home = await api("/api/home"); if (state.view === "library") paintHome(); } catch { /* sem faixas: o resto da tela segue normal */ }
+}
+
 /* -------- biblioteca -------- */
 const GENRES_VISIBLE = 12;
 function filtersHTML() {
@@ -514,7 +557,7 @@ function sectionTitle() {
 function resultsHTML() {
   if (state.tab === "favoritos") {
     const favList = Object.values(live(favs)), list = favList.filter((f) => inCat(f.type));
-    return `<h2 class="sec-h">Seus favoritos</h2><div class="grid">${list.length ? list.map(cardHTML).join("") : favList.length ? `<div class="empty">Nenhum favorito nesta categoria.</div>` : `<div class="empty">Nenhum favorito ainda ♡<br>Toque no coração em qualquer obra.</div>`}</div>`;
+    return `${secHead("heart", "Seus favoritos", "Obras que você marcou com ♥")}<div class="grid">${list.length ? list.map((m) => cardHTML(m)).join("") : favList.length ? `<div class="empty">Nenhum favorito nesta categoria.</div>` : `<div class="empty">Nenhum favorito ainda ♡<br>Toque no coração em qualquer obra.</div>`}</div>`;
   }
   let out = "";
   if (state.searchErr) out += `<div class="err">${esc(state.searchErr)}${retryButtons()}</div>`;
@@ -523,9 +566,8 @@ function resultsHTML() {
   }
   if (!state.results.length) return out + (state.searchErr ? "" : `<div class="grid"><div class="empty">${state.query ? "Nada encontrado 🔍<br>Tente outro nome." : "Nenhuma obra encontrada."}</div></div>`);
   const list = heroOn() ? state.results.slice(HERO_N) : state.results;
-  if (!state.query && !state.genre && !state.adult) out += recentHTML();
-  out += `<h2 class="sec-h">${sectionTitle()}${state.query ? ` <small>${state.total} obra${state.total === 1 ? "" : "s"}</small>` : ""}</h2>`;
-  out += `<div class="grid" id="grid">${list.map(cardHTML).join("")}</div><div id="end">${endHTML()}</div>`;
+  out += secHead(state.query ? "search" : "fire", sectionTitle(), state.query ? `${state.total} obra${state.total === 1 ? "" : "s"} encontrada${state.total === 1 ? "" : "s"}` : "Mais seguidas pelos leitores");
+  out += `<div class="grid" id="grid">${list.map((m) => cardHTML(m)).join("")}</div><div id="end">${endHTML()}</div>`;
   return out;
 }
 const heroSlotHTML = () => (heroOn() ? heroHTML() : "");
@@ -534,6 +576,7 @@ function paintResults() {
   if (!box) { if (state.view === "library") render(); return; }
   box.innerHTML = resultsHTML();
   const slot = document.getElementById("hero-slot"); if (slot) slot.innerHTML = heroSlotHTML();
+  paintHome();
   paintFilters(); heroStart(); watchEnd();
 }
 
@@ -545,6 +588,7 @@ function renderLibrary() {
       <input id="q" type="search" enterkeyhint="search" autocomplete="off" placeholder="Buscar mangá, manhwa ou manhua…" oninput="typeSearch(this.value)">
     </form>` : ""}
     <section class="filters" id="filters">${filtersHTML()}</section>
+    <div id="home-slot">${homeHTML()}</div>
     <div id="results">${resultsHTML()}</div>
     <div class="foot"><button class="linkbtn" onclick="reloadApp()">↻ Recarregar o app (baixa a versão mais nova)</button> · <a class="linkbtn" href="/privacidade" target="_blank" rel="noopener">Privacidade</a></div>
   </main>`;
@@ -781,3 +825,4 @@ window.go = go; window.openDetail = openDetail; window.openReader = openReader;
 /* início: carrega populares */
 doSearch();
 loadTags();
+loadHome();

@@ -164,6 +164,38 @@ function allTitles(item) {
 
 /* ------------------------- rotas ------------------------- */
 
+// Tela principal: faixas "Últimas atualizações" (capítulos novos em pt-br), "Mais bem avaliados" e "Novidades".
+const homeCache = ttlCache({ ttlMs: 5 * 60_000 });
+app.get("/api/home", async (_req, res) => {
+  try {
+    const out = await homeCache.get("home", async () => {
+      const base = { availableTranslatedLanguage: ["pt-br"], hasAvailableChapters: "true", includes: ["cover_art"], contentRating: RATINGS, limit: 16 };
+      const slim = (m) => { m.description = ""; delete m.descTraduzir; return m; };
+
+      // últimas atualizações: capítulos mais recentes em pt-br, 1 por obra (com número e data do capítulo)
+      const updates = (async () => {
+        const j = await md(`/chapter?${qs({ translatedLanguage: ["pt-br"], "order[readableAt]": "desc", limit: 100, includes: ["manga"], contentRating: RATINGS })}`);
+        const latest = new Map();
+        for (const ch of j.data || []) {
+          const at = ch.attributes || {};
+          if ((at.pages || 0) < 1 && at.externalUrl) continue;
+          const mid = (ch.relationships || []).find((r) => r.type === "manga")?.id;
+          if (mid && !latest.has(mid) && latest.size < 16) latest.set(mid, { chapter: at.chapter ?? "—", date: at.readableAt || at.publishAt || null });
+        }
+        if (!latest.size) return [];
+        const mj = await md(`/manga?${qs({ ids: [...latest.keys()], limit: 16, includes: ["cover_art"], contentRating: RATINGS })}`);
+        const byId = new Map((mj.data || []).map((it) => [it.id, normalizeManga(it)]));
+        return [...latest].filter(([id]) => byId.has(id)).map(([id, ch]) => ({ ...slim(byId.get(id)), latestChapter: ch.chapter, latestDate: ch.date }));
+      })();
+      const list = async (order) => ((await md(`/manga?${qs({ ...base, ...order })}`)).data || []).map(normalizeManga).map(slim);
+
+      const [upd, rated, fresh] = await Promise.all([updates, list({ "order[rating]": "desc" }), list({ "order[createdAt]": "desc" })]);
+      return { updates: upd, rated, fresh };
+    });
+    res.json(out);
+  } catch (e) { res.status(502).json({ error: e.message }); }
+});
+
 // Busca. Sem "q" => populares em pt-br.
 app.get("/api/search", async (req, res) => {
   try {

@@ -350,3 +350,31 @@ a{color:var(--accent)}
   .login-btn,.user-btn,.install-btn{font-size:11.5px;padding:6px 10px}
   .seg{max-width:100%}.seg button{padding:8px 12px;font-size:12.5px}
 }
+
+/* cabeçalho de seção: caixa com ícone + título + subtítulo (como no Nexus) */
+.sec-head{display:flex;align-items:center;gap:14px;margin:34px 0 16px}
+.sec-ico{flex:none;width:50px;height:50px;border-radius:12px;display:grid;place-items:center;color:var(--accent);
+  background:rgba(255,51,85,.08);border:1px solid rgba(255,51,85,.18)}
+.sec-head h2{margin:0;font-size:clamp(16px,2.2vw,21px);font-weight:800;letter-spacing:1.2px;text-transform:uppercase}
+.sec-head p{margin:3px 0 0;font-size:12.5px;font-weight:500;letter-spacing:1px;text-transform:uppercase;color:var(--muted)}
+.rail-sec .rail.big{gap:16px;padding-bottom:10px;scroll-snap-type:x proximity}
+.rail-sec .rail.big .card{width:clamp(150px,15vw,186px);scroll-snap-align:start}
+.recent .rail .card{width:clamp(140px,14vw,170px)}
+
+/* badge do tipo no canto direito, como no Nexus */
+.badge{left:auto;right:8px}
+.slide-meta .badge{right:auto}
+.fav{top:8px;left:8px;right:auto;bottom:auto;width:32px;height:32px;font-size:15px}
+.cover::after{background:linear-gradient(to top,rgba(0,0,0,.35),transparent 40%)}
+
+/* "Últimas atualizações": capítulo + há quanto tempo, embaixo da capa */
+.upd{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;margin-top:-2px;padding:8px 11px;border-radius:9px;
+  background:var(--surface);border:1px solid var(--line);font-size:12.5px;transition:.15s}
+.upd:hover{border-color:#444;background:#1c1c1c}
+.upd b{font-weight:800}
+.upd span{font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums}
+.meta .pt{text-transform:none;font-size:14px;font-weight:700;letter-spacing:0}
+@media (max-width:720px){
+  .sec-ico{width:42px;height:42px}
+  .rail-sec .rail.big .card,.recent .rail .card{width:132px}
+}
