@@ -164,7 +164,8 @@ function allTitles(item) {
 
 /* ------------------------- rotas ------------------------- */
 
-// Tela principal: faixas "Últimas atualizações" (capítulos novos em pt-br), "Mais bem avaliados" e "Novidades".
+// Tela principal: faixas "Últimas atualizações" (capítulos novos em pt-br), "Em alta na semana" e "Mais bem avaliados".
+// O MangaDex não informa leituras (views): "em alta" = as mais seguidas entre as que tiveram atualização nos últimos 7 dias.
 const homeCache = ttlCache({ ttlMs: 5 * 60_000 });
 app.get("/api/home", async (_req, res) => {
   try {
@@ -189,8 +190,9 @@ app.get("/api/home", async (_req, res) => {
       })();
       const list = async (order) => ((await md(`/manga?${qs({ ...base, ...order })}`)).data || []).map(normalizeManga).map(slim);
 
-      const [upd, rated, fresh] = await Promise.all([updates, list({ "order[rating]": "desc" }), list({ "order[createdAt]": "desc" })]);
-      return { updates: upd, rated, fresh };
+      const since = new Date(Date.now() - 7 * 86400_000).toISOString().slice(0, 19);
+      const [upd, trending, rated] = await Promise.all([updates, list({ "order[followedCount]": "desc", updatedAtSince: since }), list({ "order[rating]": "desc" })]);
+      return { updates: upd, trending, rated };
     });
     res.json(out);
   } catch (e) { res.status(502).json({ error: e.message }); }

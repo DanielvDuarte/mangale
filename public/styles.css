@@ -378,3 +378,17 @@ a{color:var(--accent)}
   .sec-ico{width:42px;height:42px}
   .rail-sec .rail.big .card,.recent .rail .card{width:132px}
 }
+
+/* faixas com setas (desktop) e barra de rolagem lateral visível */
+.rail-wrap{position:relative}
+.rail-sec .rail.big{scrollbar-width:thin;scrollbar-color:#555 #181818;padding-bottom:14px}
+.rail-sec .rail.big::-webkit-scrollbar{height:8px}
+.rail-sec .rail.big::-webkit-scrollbar-track{background:#181818;border-radius:4px}
+.rail-sec .rail.big::-webkit-scrollbar-thumb{background:#555;border-radius:4px}
+.rail-sec .rail.big::-webkit-scrollbar-thumb:hover{background:#888}
+.rail-arrow{position:absolute;top:calc(50% - 44px);z-index:6;width:44px;height:44px;border-radius:50%;background:rgba(0,0,0,.78);color:#fff;
+  border:1px solid rgba(255,255,255,.25);font-size:26px;line-height:1;display:grid;place-items:center;backdrop-filter:blur(6px);opacity:0;transition:.2s}
+.rail-arrow.left{left:-14px}.rail-arrow.right{right:-14px}
+.rail-wrap:hover .rail-arrow{opacity:1}
+.rail-arrow:hover{background:#fff;color:#000}
+@media (hover:none),(max-width:720px){.rail-arrow{display:none}}

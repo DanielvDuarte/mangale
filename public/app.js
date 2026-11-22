@@ -490,7 +490,8 @@ const ICONS = {
 };
 const secHead = (icon, title, sub) => `<div class="sec-head"><span class="sec-ico"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONS[icon]}</svg></span><div><h2>${title}</h2>${sub ? `<p>${sub}</p>` : ""}</div></div>`;
 
-const homeAll = () => (state.home ? [...state.home.updates, ...state.home.rated, ...state.home.fresh] : []);
+window.railScroll = (btn, dir) => { const r = btn.parentElement.querySelector(".rail"); r.scrollBy({ left: dir * r.clientWidth * 0.85, behavior: "smooth" }); };
+const homeAll = () => (state.home ? [...state.home.updates, ...state.home.trending, ...state.home.rated] : []);
 const ago = (iso) => {
   const s = (Date.now() - Date.parse(iso)) / 1000;
   if (!(s >= 0)) return "";
@@ -501,7 +502,7 @@ const ago = (iso) => {
 };
 const updExtra = (m) => `<button class="upd" onclick="openDetail('${m.id}')"><b>Cap. ${esc(String(m.latestChapter))}</b><span>${m.latestDate ? ago(m.latestDate) : ""}</span></button>`;
 const railHTML = (icon, title, sub, list, extra) => list.length
-  ? `<section class="rail-sec">${secHead(icon, title, sub)}<div class="rail big">${list.map((m) => cardHTML(m, extra ? extra(m) : "")).join("")}</div></section>` : "";
+  ? `<section class="rail-sec">${secHead(icon, title, sub)}<div class="rail-wrap"><button class="rail-arrow left" onclick="railScroll(this,-1)" aria-label="Anterior">‹</button><div class="rail big">${list.map((m) => cardHTML(m, extra ? extra(m) : "")).join("")}</div><button class="rail-arrow right" onclick="railScroll(this,1)" aria-label="Próximo">›</button></div></section>` : "";
 
 // Só aparece na tela principal sem busca/filtros (as faixas ignoram o filtro de tipo, então somem quando ele está ligado).
 function homeHTML() {
@@ -510,8 +511,8 @@ function homeHTML() {
   const h = state.home;
   if (h && !state.cat) {
     out += railHTML("bolt", "Últimas atualizações", "Novos capítulos em português", h.updates, updExtra);
+    out += railHTML("fire", "Em alta na semana", "Mais seguidas entre as que receberam capítulo nos últimos 7 dias", h.trending);
     out += railHTML("star", "Mais bem avaliados", "As notas mais altas dos leitores", h.rated);
-    out += railHTML("spark", "Novidades", "Obras recém-chegadas ao catálogo", h.fresh);
   }
   return out;
 }
