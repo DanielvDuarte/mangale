@@ -3,9 +3,11 @@
 // vem da fonte que o tem (em empate, a de maior prioridade, abaixo). Assim ficamos com os
 // capítulos antigos de uma fonte e os mais novos de outra — o que importa é estar em dia, e
 // a fonte com "mais capítulos" nem sempre é a mais atualizada.
+// Exceção: capítulo do MangaDash que não está no Drive dá lugar ao do MangaDex (veja preferMangadex).
 // Uma fonte que falha ou não acha a obra é simplesmente ignorada.
 
 import { ttlCache } from "../lib/cache.js";
+import { obraDoDrive } from "../lib/driveCatalog.js";
 import { mangadex } from "./mangadex.js";
 import { taiyo } from "./taiyo.js";
 import { mangadash } from "./mangadash.js";
@@ -70,6 +72,27 @@ function combine(loaded) {
   return { chapters, used };
 }
 
+// O MangaDash passou a pedir verificação "não sou um robô" nas páginas de capítulo, então o que não está no
+// Drive pode não abrir. Nesses casos vale o MangaDex, se o capítulo lá parecer completo: há entradas com
+// só 1 página (avisos, chamadas), que não substituem o capítulo.
+const MIN_PAGINAS_COMPLETO = 5;
+
+// Troca, na lista combinada, os capítulos do MangaDash fora do Drive pelos do MangaDex. Altera `combined`.
+export function preferMangadex({ chapters, used }, mangadexList, noDrive) {
+  const alternativas = new Map(
+    mangadexList.filter((c) => c.number !== "—" && c.pages >= MIN_PAGINAS_COMPLETO).map((c) => [numKey(c.number), c]),
+  );
+  const guardados = new Set([...noDrive].map(numKey));
+  chapters.forEach((ch, i) => {
+    const k = numKey(ch.number);
+    const alt = ch.source === mangadash.id && !guardados.has(k) && alternativas.get(k);
+    if (!alt) return;
+    chapters[i] = { ...alt, source: mangadex.id };
+    used.set(mangadash.id, used.get(mangadash.id) - 1);
+    used.set(mangadex.id, used.get(mangadex.id) + 1);
+  });
+}
+
 // Capítulos inteiros que faltam no meio da lista (ex.: tem 11 e 14, faltam 12 e 13), em todas as fontes.
 // Só olha números inteiros; decimais ("10.5") são extras e não contam como buraco.
 function findGaps(chapters) {
@@ -107,7 +130,14 @@ export async function pickChapters({ mangaId, titles, force }) {
     return { chapters: [], source: { id: "merged", name: "Todas as fontes" }, sources, latest: null, gaps: { count: 0, sample: [] } };
   }
 
-  const { chapters: mergedChapters, used } = combine(loaded);
+  const combined = combine(loaded);
+  const md = loaded.find((c) => c.source.id === mangadex.id);
+  const dash = loaded.find((c) => c.source.id === mangadash.id);
+  if (md && dash) {
+    const guardados = (await obraDoDrive(dash.ref))?.capitulos?.map((c) => c.number) || [];
+    preferMangadex(combined, md.chapters, guardados);
+  }
+  const { chapters: mergedChapters, used } = combined;
   const forced = force && loaded.find((c) => c.source.id === force);
   const chapters = forced ? forced.chapters.map((ch) => ({ ...ch, source: forced.source.id })) : mergedChapters;
 
