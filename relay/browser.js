@@ -41,13 +41,14 @@ async function getContext() {
       } catch {
         c = await chromium.launchPersistentContext(userDataDir, opts); // sem Chrome: usa o Chromium do Playwright
       }
-      // Bloqueia apenas a TROCA de página (documento) para fora do MangaDash/Cloudflare — mata o
-      // redirecionamento de anúncio sem quebrar o carregamento do capítulo (scripts/css/img passam).
+      // Deixa passar SÓ o MangaDash e o Cloudflare (Turnstile); corta todo o resto — inclusive os
+      // scripts de anúncio que redirecionavam a aba. Seguro: o pdfUrl vem no HTML do capítulo, não
+      // depende de script de terceiro. (data:/blob:/about: passam.)
       await c.route("**/*", (route) => {
-        const req = route.request();
-        if (req.resourceType() !== "document") return route.continue();
+        const u = route.request().url();
+        if (!/^https?:/i.test(u)) return route.continue();
         let host = "";
-        try { host = new URL(req.url()).hostname; } catch { /* url estranha */ }
+        try { host = new URL(u).hostname; } catch { /* url estranha */ }
         return liberado(host) ? route.continue() : route.abort();
       });
       c.on("close", () => { ctx = null; });
