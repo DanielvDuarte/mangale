@@ -86,7 +86,7 @@ export const asura = {
     const html = await getHtml(`/comics/${slug}/chapter/${num}`);
     const urls = [];
     const seen = new Set();
-    for (const m of html.matchAll(/https?:\/\/cdn\.asurascans\.com\/asura-images\/chapters\/[^"'\s<>\\]+?\.(?:webp|jpg|jpeg|png)(?:\?[^"'\s<>\\]*)?/gi)) {
+    for (const m of html.matchAll(/https?:\/\/cdn\.asurascans\.com\/asura-images\/chapters(?:-merged)?\/[^"'\s<>\\]+?\.(?:webp|jpg|jpeg|png)(?:\?[^"'\s<>\\]*)?/gi)) {
       if (seen.has(m[0])) continue;
       seen.add(m[0]);
       urls.push(m[0]);

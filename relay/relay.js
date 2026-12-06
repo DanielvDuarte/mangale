@@ -92,6 +92,17 @@ http.createServer(async (req, res) => {
     return json(res, 202, { ok: true });
   }
 
+  if (u.pathname === "/browser") { // busca o HTML por navegador real (passa pelo "não sou um robô" do Cloudflare)
+    let alvo;
+    try { alvo = new URL(u.searchParams.get("url")); } catch { res.statusCode = 400; return res.end("url inválida"); }
+    if (alvo.protocol !== "https:" || !ALLOWED.test(alvo.hostname)) { res.statusCode = 403; return res.end("host não permitido"); }
+    try {
+      const { fetchChapterHtml } = await import("./browser.js");
+      const html = await fetchChapterHtml(alvo.href);
+      res.statusCode = 200; res.setHeader("Content-Type", "text/html; charset=utf-8"); return res.end(html);
+    } catch (e) { console.error("[browser]", e.message); return json(res, 502, { error: "navegador indisponível: " + e.message }); }
+  }
+
   if (u.pathname !== "/fetch") { res.statusCode = 404; return res.end(); }
 
   let target;

@@ -25,6 +25,13 @@ async function getHtml(path) {
   return r.text();
 }
 
+// Busca o HTML pelo navegador do relay (passa pelo "não sou um robô" do Cloudflare nas páginas de
+// capítulo). Sem relay/navegador disponível, cai no fetch simples (que pode esbarrar no desafio).
+async function relayFetchHtml(path) {
+  try { const r = await http(`${BASE}${path}`, { browser: true, timeoutMs: 60_000 }); if (r.ok) return r.text(); } catch { /* cai para o fetch simples */ }
+  return getHtml(path);
+}
+
 // A página da obra é grande (~500 KB) e serve tanto para contar quanto para listar: baixa 1 vez.
 const mangaPages = ttlCache({ ttlMs: 5 * 60_000, max: 50 });
 // Sem "stale": se o site falhar, quem chama escolhe entre a lista do Drive (só o que dá para ler) e a cópia antiga.
