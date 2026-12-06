@@ -260,6 +260,7 @@ app.get("/api/manga/:id", async (req, res) => {
     manga.chapters = picked.chapters;
     manga.source = picked.source;
     manga.sources = picked.sources;
+    manga.unavailable = picked.unavailable;
     manga.latest = picked.latest;
     manga.gaps = picked.gaps;
     manga.references = references; // sites só para comparar atualização
@@ -298,14 +299,22 @@ app.get("/api/chapter/:id", async (req, res) => {
 const IMAGE_HOSTS = [
   /^https:\/\/[a-z0-9.-]+\.mangadex\.(org|network)\//i,
   /^https:\/\/cdn\.taiyo\.moe\//i,
+  /^https:\/\/stcdn\.manhwato\.com\//i,
+  /^https:\/\/cdn\.asurascans\.com\//i,
 ];
+// Alguns CDNs de imagem recusam sem Referer/User-Agent de navegador.
+const IMG_REFERER = [[/manhwato\.com/i, "https://manhwato.com/"], [/asurascans\.com/i, "https://asurascans.com/"]];
+function imgHeaders(url) {
+  const ref = (IMG_REFERER.find(([re]) => re.test(url)) || [])[1];
+  return ref ? { headers: { Referer: ref, "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" } } : undefined;
+}
 app.get("/api/image", async (req, res) => {
   const url = (req.query.url || "").toString();
   if (!url || !IMAGE_HOSTS.some((re) => re.test(url))) return res.status(400).send("url inválida");
   try {
     let img = imageCache.get(url);
     if (!img) {
-      const r = await http(url);
+      const r = await http(url, imgHeaders(url));
       if (!r.ok) return res.status(r.status).end();
       img = { type: r.headers.get("content-type") || "image/jpeg", buf: Buffer.from(await r.arrayBuffer()) };
       imageCache.set(url, img);

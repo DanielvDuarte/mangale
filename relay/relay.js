@@ -37,7 +37,7 @@ if (!KEY || KEY.length < 16) { console.error("Defina RELAY_KEY com pelo menos 16
 try { os.setPriority(0, os.constants.priority.PRIORITY_BELOW_NORMAL); } catch { /* não é crítico */ }
 
 // Só estes sites: o relay não vira um proxy aberto para a internet.
-const ALLOWED = /^(?:[a-z0-9-]+\.)*(?:mangadash\.net|taiyo\.moe)$/i;
+const ALLOWED = /^(?:[a-z0-9-]+\.)*(?:mangadash\.net|taiyo\.moe|manhwato\.com|asurascans\.com)$/i;
 const PDF_PERMITIDO = /^https:\/\/leitor\.mangadash\.net\/storage\/.+\.pdf$/i; // só PDFs do MangaDash
 const CAPITULO = /^\/capitulo\/([a-z0-9-]+)\/(\d+(?:\.\d+)?)\/?$/i;
 const MAX_BODY = 1_000_000;

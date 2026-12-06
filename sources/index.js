@@ -11,11 +11,13 @@ import { obraDoDrive } from "../lib/driveCatalog.js";
 import { mangadex } from "./mangadex.js";
 import { taiyo } from "./taiyo.js";
 import { mangadash } from "./mangadash.js";
+import { manhwato } from "./manhwato.js";
+import { asura } from "./asura.js";
 import { REFERENCES } from "./references.js";
 
 // Ordem = prioridade no empate de um mesmo capítulo (imagens leves antes do PDF convertido).
-export const SOURCES = { mangadex, taiyo, mangadash };
-const EXTRAS = [taiyo, mangadash]; // fontes que precisam achar a obra pelo título
+export const SOURCES = { mangadex, taiyo, mangadash, manhwato, asura };
+const EXTRAS = [taiyo, mangadash, manhwato, asura]; // fontes que precisam achar a obra pelo título
 
 const pickCache = ttlCache({ ttlMs: 10 * 60_000 });
 const listCache = ttlCache({ ttlMs: 15 * 60_000 });
@@ -30,7 +32,9 @@ async function candidatesFor(mangaId, titles) {
   results.forEach((r, i) => {
     if (r.status === "rejected") console.warn(`[fontes] falhou (${i === 0 ? "mangadex" : EXTRAS[i - 1].id}):`, r.reason?.message);
   });
-  return results.filter((r) => r.status === "fulfilled" && r.value).map((r) => r.value);
+  const found = results.filter((r) => r.status === "fulfilled" && r.value).map((r) => r.value);
+  found.failed = results.flatMap((r, i) => (r.status === "rejected" ? [i === 0 ? mangadex.id : EXTRAS[i - 1].id] : []));
+  return found;
 }
 
 const loadList = (c) => listCache.get(`ch:${c.source.id}:${c.ref}`, () => c.source.chapters(c.ref));
@@ -55,7 +59,9 @@ function combine(loaded) {
   const byNum = new Map();
   const used = new Map(loaded.map((c) => [c.source.id, 0]));
   const order = Object.keys(SOURCES);
-  const ranked = [...loaded].sort((a, b) => b.chapters.length - a.chapters.length || order.indexOf(a.source.id) - order.indexOf(b.source.id));
+  // fontes "merge:false" (ex.: sites em inglês) não entram na lista combinada; ficam só para escolha manual.
+  const mergeable = loaded.filter((c) => c.source.merge !== false);
+  const ranked = [...mergeable].sort((a, b) => b.chapters.length - a.chapters.length || order.indexOf(a.source.id) - order.indexOf(b.source.id));
   for (const c of ranked) {
     for (const ch of c.chapters) {
       const k = numKey(ch.number);
@@ -106,7 +112,16 @@ function findGaps(chapters) {
   return { count: missing.length, sample: missing.slice(0, 12) };
 }
 
-// Devolve { chapters, source, sources, latest, gaps }.
+// Fontes que não dá para escolher nesta obra, com o motivo (o app mostra todas, para a ausência não parecer sumiço).
+export function unavailableSources(candidates, loadedIds) {
+  return Object.values(SOURCES).filter((s) => !loadedIds.includes(s.id)).map((s) => {
+    const c = candidates.find((x) => x.source.id === s.id);
+    const falhou = candidates.failed?.includes(s.id) || c?.count > 0; // achou a obra, mas a lista não veio
+    return { id: s.id, name: s.name, reason: falhou ? "não respondeu" : "sem capítulos desta obra" };
+  });
+}
+
+// Devolve { chapters, source, sources, unavailable, latest, gaps }.
 //  - sem `force`: capítulos combinados de todas as fontes;
 //  - `force` (id de uma fonte): só os capítulos dela.
 export async function pickChapters({ mangaId, titles, force }) {
@@ -127,7 +142,7 @@ export async function pickChapters({ mangaId, titles, force }) {
   if (!loaded.length) {
     // nenhuma fonte tem capítulos: devolve vazio, mas ainda mostra quais fontes responderam
     const sources = candidates.sort(byPriority).map((c) => ({ id: c.source.id, name: c.source.name, count: 0, latest: null, latestDate: null, used: 0, ref: c.ref, offline: !!c.offline }));
-    return { chapters: [], source: { id: "merged", name: "Todas as fontes" }, sources, latest: null, gaps: { count: 0, sample: [] } };
+    return { chapters: [], source: { id: "merged", name: "Todas as fontes" }, sources, unavailable: unavailableSources(candidates, sources.map((s) => s.id)), latest: null, gaps: { count: 0, sample: [] } };
   }
 
   const combined = combine(loaded);
@@ -159,6 +174,7 @@ export async function pickChapters({ mangaId, titles, force }) {
     chapters,
     source: forced ? { id: forced.source.id, name: forced.source.name } : { id: "merged", name: "Todas as fontes" },
     sources,
+    unavailable: unavailableSources(candidates, sources.map((s) => s.id)),
     latest: top ? { number: top.number, date: top.date, source: SOURCES[topSource]?.name || null } : null,
     gaps: findGaps(chapters),
   };

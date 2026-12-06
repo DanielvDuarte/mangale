@@ -659,8 +659,10 @@ function renderDetail() {
       }).join("")}
       ${m.gaps && m.gaps.count ? `<div class="ref warn">⚠ Faltam ${m.gaps.count} capítulo${m.gaps.count > 1 ? "s" : ""} no meio da lista em todas as fontes (ex.: ${m.gaps.sample.join(", ")}${m.gaps.count > m.gaps.sample.length ? "…" : ""}). Se a numeração parecer trocada, escolha uma fonte só nas abas abaixo.</div>` : ""}
       <div class="muted" style="margin-top:8px">Lista: <b>${esc(m.source.name)}</b>${forced ? " (escolhida)" : m.sources.length > 1 ? " — usa a fonte mais completa e completa os buracos com as outras" : ""}${m.sources.some((s) => latestNum != null && s.latest != null && Number(s.latest) < latestNum) ? " · ⚠ = fonte atrás das demais" : ""}</div>
-      ${m.sources.length ? `<div class="tabs" style="margin:6px 0 0">${m.sources.length > 1 ? `<button class="tab ${m.source.id === "merged" ? "active" : ""}" onclick="setSource('')">Combinadas</button>` : ""}${m.sources.map((s) =>
-        `<button class="tab ${s.id === m.source.id ? "active" : ""}" onclick="setSource('${s.id}')" title="${s.count} capítulos${s.latestDate ? ` · último em ${fmtDate(s.latestDate)}` : ""}">${esc(s.name)} · até ${s.latest ?? "—"}${latestNum != null && s.latest != null && Number(s.latest) < latestNum ? " ⚠" : ""}</button>`).join("")}</div>` : ""}
+      <div class="muted" style="margin-top:8px">Servidor de leitura:</div>
+      <div class="tabs" style="margin:6px 0 0"><button class="tab ${m.source.id === "merged" ? "active" : ""}" onclick="setSource('')">Combinadas</button>${m.sources.map((s) =>
+        `<button class="tab ${s.id === m.source.id ? "active" : ""}" onclick="setSource('${s.id}')" title="${s.count} capítulos${s.latestDate ? ` · último em ${fmtDate(s.latestDate)}` : ""}">${esc(s.name)} · até ${s.latest ?? "—"}${s.offline ? " · só Drive" : ""}${latestNum != null && s.latest != null && Number(s.latest) < latestNum ? " ⚠" : ""}</button>`).join("")}${(m.unavailable || []).map((s) =>
+        `<button class="tab" disabled>${esc(s.name)} · ${esc(s.reason)}</button>`).join("")}</div>
     </div>` : "";
 
   const ctaCh = at ? at.idx : 0, ctaPage = at ? at.page : 1;

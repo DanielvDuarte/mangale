@@ -68,6 +68,7 @@ a{color:var(--accent)}
 .tab{padding:8px 16px;border-radius:999px;background:var(--surface);border:1px solid var(--line);
   font-size:13.5px;font-weight:600;color:var(--muted)}
 .tab.active{background:var(--text);color:var(--bg);border-color:var(--text)}
+.tab:disabled{opacity:.45;cursor:default;border-style:dashed}
 
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:16px}
 .card{text-align:left;display:flex;flex-direction:column;gap:8px;position:relative}
