@@ -122,7 +122,7 @@ export const mangadash = {
     if (guardado) return urls(guardado.pdfUrl, guardado.pages);
 
     // 2) senão: acha o PDF no site (pelo relay, se houver)
-    const html = await getHtml(`/capitulo/${slug}/${n}`);
+    const html = await relayFetchHtml(`/capitulo/${slug}/${n}`);
     const pdfUrl = html.match(/"pdfUrl":\s*"(https:\/\/leitor\.mangadash\.net\/storage\/[^"]+\.pdf)"/)?.[1];
     if (!pdfUrl) throw new Error("MangaDash: PDF do capítulo não encontrado");
     // com relay: ele conta as páginas lá em casa (e guarda em disco/Drive); sem ele, abre o PDF aqui
