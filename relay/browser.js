@@ -1,10 +1,13 @@
 // relay/browser.js — busca o HTML de páginas protegidas pelo "não sou um robô" (Cloudflare Turnstile)
-// usando um Chrome REAL com perfil PERSISTENTE.
+// usando um Chrome REAL com perfil PERSISTENTE, e BLOQUEANDO anúncios/redirecionamentos.
 //
-// Ideia: o Cloudflare confia em um navegador de verdade. O cookie de liberação (cf_clearance) fica
-// salvo no perfil e é reaproveitado nas próximas buscas. Quando a verificação aparecer, RESOLVA uma
-// vez na janela que abre no PC — depois o relay reutiliza a liberação até o cookie expirar (aí pede
-// de novo). Não é um "resolvedor" automático de Turnstile; é o reuso da sua própria sessão.
+// Ideia: o Cloudflare confia num navegador de verdade. O cookie de liberação (cf_clearance) fica no
+// perfil e é reaproveitado. Quando a verificação aparecer, RESOLVA uma vez na janela que abre no PC;
+// depois o relay reutiliza até o cookie expirar. Não é um resolvedor automático de Turnstile.
+//
+// As páginas de capítulo do MangaDash têm anúncios que abrem pop-ups e redirecionam a aba. Como o
+// perfil do relay não tem bloqueador, filtramos aqui: só deixamos a página NAVEGAR para o próprio
+// MangaDash e o Cloudflare; pop-ups são fechados. Scripts/CSS/imagens passam, para o capítulo montar.
 //
 // Requer, na máquina do relay:
 //   npm i playwright@1.60.0            (versão compatível com Node 18)
@@ -16,6 +19,9 @@ import os from "node:os";
 
 let ctx;        // BrowserContext persistente — mantém os cookies entre as buscas
 let launching;  // garante que só um navegador abre por vez
+
+const liberado = (host) =>
+  /(^|\.)mangadash\.net$/i.test(host) || /(^|\.)cloudflare\.com$/i.test(host);
 
 async function getContext() {
   if (ctx) return ctx;
@@ -35,6 +41,15 @@ async function getContext() {
       } catch {
         c = await chromium.launchPersistentContext(userDataDir, opts); // sem Chrome: usa o Chromium do Playwright
       }
+      // Bloqueia apenas a TROCA de página (documento) para fora do MangaDash/Cloudflare — mata o
+      // redirecionamento de anúncio sem quebrar o carregamento do capítulo (scripts/css/img passam).
+      await c.route("**/*", (route) => {
+        const req = route.request();
+        if (req.resourceType() !== "document") return route.continue();
+        let host = "";
+        try { host = new URL(req.url()).hostname; } catch { /* url estranha */ }
+        return liberado(host) ? route.continue() : route.abort();
+      });
       c.on("close", () => { ctx = null; });
       ctx = c;
       return c;
@@ -48,6 +63,7 @@ async function getContext() {
 export async function fetchChapterHtml(url) {
   const c = await getContext();
   const page = await c.newPage();
+  page.on("popup", (p) => p.close().catch(() => {})); // fecha pop-unders de anúncio
   try {
     await page.goto(url, { waitUntil: "domcontentloaded", timeout: 60000 });
     await page
